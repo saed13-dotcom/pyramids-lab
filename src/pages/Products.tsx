@@ -71,6 +71,8 @@ export default function Products() {
   const [inventory, setInventory] = useState<any[]>([]);
 
   useEffect(() => {
+    if (activeTab !== 'catalog') return;
+
     const unsubscribeBoms = onSnapshot(
       collection(db, 'boms'),
       (snapshot) => {
@@ -91,7 +93,7 @@ export default function Products() {
       unsubscribeBoms();
       unsubscribeInv();
     };
-  }, []);
+  }, [activeTab]);
 
   const calculateBomCost = (productId: string) => {
       const bom = boms.find(b => b.productId === productId);

@@ -78,9 +78,9 @@ export default function Dashboard() {
   const [opsTab, setOpsTab] = useState<'activity' | 'blockers'>('activity');
 
   useEffect(() => {
-    if (!profile?.uid) return;
+    if (!profile?.uid || activeTab !== 'overview') return;
 
-    // Fetch Last 5 Team Files
+    // Fetch Last 5 Team Files only while Overview tab is active
     const filesQuery = query(collection(db, 'files'), orderBy('uploadedAt', 'desc'), limit(5));
     const unsubFiles = onSnapshot(filesQuery, (snapshot) => {
       setRecentFiles(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
@@ -89,7 +89,7 @@ export default function Dashboard() {
     return () => {
       unsubFiles();
     };
-  }, [profile?.uid]);
+  }, [profile?.uid, activeTab]);
 
   // Only subscribe to Sticky Notes when the user actually opens the notes drawer
   useEffect(() => {

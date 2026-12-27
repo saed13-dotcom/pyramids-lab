@@ -3,27 +3,18 @@ import { useSearchParams } from 'react-router-dom';
 import { collection, query, onSnapshot, addDoc, orderBy, where, doc, updateDoc, limit } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, logActivity } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { format } from 'date-fns';
+import { format, subDays } from 'date-fns';
 import { uploadToDrive } from '../lib/drive';
 import { 
   Send, FileText, Calendar, Clock, User, Filter, Download, Paperclip, X, ExternalLink, Upload, 
-  RefreshCw, Cloud, BarChart2, PieChart as PieChartIcon, Sparkles, AlertCircle, Star, 
+  RefreshCw, Cloud, BarChart2, Sparkles, AlertCircle, Star, 
   CheckCircle2, Plus, Info, ChevronRight, ChevronUp, ChevronDown, AlertTriangle, Play, Award, ClipboardCheck, ArrowRight, Sparkle, Copy, CheckSquare, Smile,
   LogIn, LogOut, Mail, MessageSquare, Volume2, VolumeX, MessageCircle, CheckCircle, Shield, Square, Loader2, Link2
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { getGeminiClient } from '../lib/gemini';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
-import 'katex/dist/katex.min.css';
 import { toast } from 'react-hot-toast';
-import AiReportSummarizerModal from '../components/reports/AiReportSummarizerModal';
-import TaskDeliverablesHub from '../components/reports/TaskDeliverablesHub';
-import LinkTaskToReportModal from '../components/reports/LinkTaskToReportModal';
 import ReportNlpSummaryPanel from '../components/reports/ReportNlpSummaryPanel';
 import { AiReviewDraftButton } from '../components/reports/AiReviewDraftButton';
 import { suggestTasksForReport } from '../utils/reportTaskMatcher';
@@ -36,6 +27,11 @@ import { downloadCSVFile } from '../utils/csvExport';
 import StatusBadge from '../components/ui/StatusBadge';
 
 const WeeklyProgress = React.lazy(() => import('./WeeklyProgress'));
+const TaskDeliverablesHub = React.lazy(() => import('../components/reports/TaskDeliverablesHub'));
+const AiReportSummarizerModal = React.lazy(() => import('../components/reports/AiReportSummarizerModal'));
+const LinkTaskToReportModal = React.lazy(() => import('../components/reports/LinkTaskToReportModal'));
+const ReportsMarkdownView = React.lazy(() => import('../components/reports/ReportsMarkdownView'));
+const ReportsSystemCharts = React.lazy(() => import('../components/reports/ReportsSystemCharts'));
 
 type ReportsHubTab = 'daily' | 'deliverables' | 'weekly' | 'system';
 
@@ -194,6 +190,12 @@ export default function Reports() {
   const filterStartDate = searchParams.get('startDate') || '';
   const filterEndDate = searchParams.get('endDate') || '';
   const filterStatus = searchParams.get('status') || '';
+  const filterBlockersOnly = searchParams.get('blockers') === '1';
+  const [visibleReportCount, setVisibleReportCount] = useState(25);
+
+  useEffect(() => {
+    setVisibleReportCount(25);
+  }, [scopeFilter, filterUser, filterStartDate, filterEndDate, filterStatus, filterBlockersOnly]);
 
   useEffect(() => {
     setActiveTab(resolveReportsTab(searchParams.get('tab')));
@@ -211,9 +213,21 @@ export default function Reports() {
 
   const updateFilter = (key: string, value: string) => {
     setSearchParams(prev => {
-      if (value) prev.set(key, value);
-      else prev.delete(key);
-      return prev;
+      const next = new URLSearchParams(prev);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    });
+  };
+
+  const updateFilters = (updates: Record<string, string>) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
+      return next;
     });
   };
 
@@ -234,6 +248,8 @@ export default function Reports() {
   selectedReportIdRef.current = selectedReportId;
 
   useEffect(() => {
+    if (activeTab !== 'system') return;
+
     const qSaved = query(collection(db, 'savedExecutiveReports'), orderBy('createdAt', 'desc'), limit(30));
     const unsubscribeSaved = onSnapshot(qSaved, (snapshot) => {
       const fetched = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
@@ -248,7 +264,7 @@ export default function Reports() {
       console.error('Error fetching savedExecutiveReports:', error);
     });
     return () => unsubscribeSaved();
-  }, []);
+  }, [activeTab]);
 
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -543,6 +559,34 @@ export default function Reports() {
   const getUserName = (uidOrReport: string | Record<string, any>) =>
     resolveReportAuthorName(users, uidOrReport, reports, 'Former Employee');
 
+  const todayKey = useMemo(() => format(new Date(), 'yyyy-MM-dd'), []);
+  const sevenDaysAgoKey = useMemo(() => format(subDays(new Date(), 6), 'yyyy-MM-dd'), []);
+
+  const { blockersCount, missingTodayUsers } = useMemo(() => {
+    const bCount = reports.filter(
+      (r) => typeof r?.blockers === 'string' && r.blockers.trim().length > 0
+    ).length;
+
+    const submittedTodayIds = new Set<string>();
+    for (const r of reports) {
+      if (r?.date === todayKey && r?.uid) {
+        submittedTodayIds.add(String(r.uid));
+      }
+    }
+
+    const missing = (users || []).filter((u: any) => {
+      if (!u || u.isBlocked) return false;
+      const email = typeof u.email === 'string' ? u.email.trim().toLowerCase() : '';
+      if (email === 'design@smartpyramids.lab') return false;
+      const ids = [u.uid, u.id, u.legacyUid, ...(Array.isArray(u.aliasIds) ? u.aliasIds : [])]
+        .filter((v): v is string => Boolean(v))
+        .map(String);
+      return ids.length > 0 && !ids.some((id) => submittedTodayIds.has(id));
+    });
+
+    return { blockersCount: bCount, missingTodayUsers: missing };
+  }, [reports, users, todayKey]);
+
   const filteredReports = useMemo(() => {
     const selectedEmp = filterUser
       ? allReportEmployees.find((e) => e.uid === filterUser || e.id === filterUser || e.aliasIds?.includes(filterUser))
@@ -558,9 +602,12 @@ export default function Reports() {
         const status = report.reviewStatus || 'Pending';
         if (status !== filterStatus) return false;
       }
+      if (filterBlockersOnly && !(typeof report.blockers === 'string' && report.blockers.trim().length > 0)) {
+        return false;
+      }
       return true;
     });
-  }, [reports, allReportEmployees, scopeFilter, profile?.uid, filterUser, filterStartDate, filterEndDate, filterStatus]);
+  }, [reports, allReportEmployees, scopeFilter, profile?.uid, filterUser, filterStartDate, filterEndDate, filterStatus, filterBlockersOnly]);
 
   const handleReadSingleReport = (report: any) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -2585,7 +2632,7 @@ Please structure and format the report beautifully using Markdown syntax so it i
                 <div className="flex items-center gap-2">
                   <Filter className="w-4.5 h-4.5 text-accent" />
                   <span>Filter Submissions</span>
-                  {(filterUser || filterStatus || filterStartDate || filterEndDate) && (
+                  {(filterUser || filterStatus || filterStartDate || filterEndDate || filterBlockersOnly) && (
                     <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-extrabold">
                       Filtered
                     </span>
@@ -2596,6 +2643,57 @@ Please structure and format the report beautifully using Markdown syntax so it i
                   {isMobileFilterExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                 </div>
               </button>
+
+              {/* 1-Click Quick Filter Bar */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => updateFilters({ startDate: todayKey, endDate: todayKey })}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer',
+                    filterStartDate === todayKey && filterEndDate === todayKey
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  )}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateFilters({ startDate: sevenDaysAgoKey, endDate: '' })}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer',
+                    filterStartDate === sevenDaysAgoKey && !filterEndDate
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  )}
+                >
+                  Last 7 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateFilter('blockers', filterBlockersOnly ? '' : '1')}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer',
+                    filterBlockersOnly
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                      : 'bg-rose-50/70 text-rose-700 border-rose-200 hover:bg-rose-100/80'
+                  )}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Blockers Only ({blockersCount})</span>
+                </button>
+                {(filterUser || filterStatus || filterStartDate || filterEndDate || filterBlockersOnly) && (
+                  <button
+                    type="button"
+                    onClick={() => updateFilters({ user: '', status: '', startDate: '', endDate: '', blockers: '' })}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Clear Filters</span>
+                  </button>
+                )}
+              </div>
 
               <div className={cn("grid grid-cols-1 md:grid-cols-4 gap-3 sm:gap-4 transition-all", !isMobileFilterExpanded && "hidden md:grid")}>
                 <div className="space-y-1">
@@ -2651,6 +2749,29 @@ Please structure and format the report beautifully using Markdown syntax so it i
             </div>
           )}
           
+          {/* Missing Reports Today Strip */}
+          {scopeFilter === 'all' && missingTodayUsers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-4 py-3 bg-amber-50/80 border border-amber-200/80 rounded-2xl">
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-900 mr-1 shrink-0">
+                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                <span>Pending Today ({missingTodayUsers.length}):</span>
+              </div>
+              {missingTodayUsers.slice(0, 8).map((u: any) => (
+                <span
+                  key={u.id || u.uid}
+                  className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white text-amber-900 border border-amber-200/90 shadow-2xs"
+                >
+                  {u.name || u.email}
+                </span>
+              ))}
+              {missingTodayUsers.length > 8 && (
+                <span className="text-[11px] font-bold text-amber-700">
+                  +{missingTodayUsers.length - 8} more
+                </span>
+              )}
+            </div>
+          )}
+
           {filteredReports.length === 0 ? (
             <div className="text-center py-16 bg-white rounded-2xl border-2 border-dashed border-slate-200">
               <FileText className="w-10 h-10 text-slate-350 mx-auto mb-3" />
@@ -2660,7 +2781,7 @@ Please structure and format the report beautifully using Markdown syntax so it i
           ) : (
             <div className="space-y-5">
               <AnimatePresence>
-              {filteredReports.map((report, index) => {
+              {filteredReports.slice(0, visibleReportCount).map((report, index) => {
                 const status = report.reviewStatus || 'Pending';
                 
                 // Set color indicators on custom side borders
@@ -3243,6 +3364,18 @@ Please structure and format the report beautifully using Markdown syntax so it i
                 );
               })}
               </AnimatePresence>
+              {filteredReports.length > visibleReportCount && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleReportCount((prev) => prev + 25)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 shadow-xs transition-all cursor-pointer"
+                  >
+                    <span>Load More Reports ({filteredReports.length - visibleReportCount} remaining)</span>
+                    <ChevronDown className="w-4 h-4 text-slate-500" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -3256,13 +3389,15 @@ Please structure and format the report beautifully using Markdown syntax so it i
           transition={{ duration: 0.3 }}
           className="space-y-6"
         >
-          <TaskDeliverablesHub 
-            tasks={tasks}
-            reports={reports}
-            users={users}
-            phases={phases}
-            products={products}
-          />
+          <Suspense fallback={<div className="py-8 text-center text-xs font-semibold text-slate-400">Loading module...</div>}>
+            <TaskDeliverablesHub 
+              tasks={tasks}
+              reports={reports}
+              users={users}
+              phases={phases}
+              products={products}
+            />
+          </Suspense>
         </motion.div>
       )}
 
@@ -3564,7 +3699,9 @@ Please structure and format the report beautifully using Markdown syntax so it i
                           
                           <div className="prose prose-sm sm:prose-base prose-slate max-w-none bg-white rounded-xl p-6 border border-slate-200 shadow-sm leading-relaxed max-h-[500px] overflow-y-auto">
                             <div id="ai-executive-report-content" className="text-slate-800 text-left">
-                              <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{activeReport.content}</ReactMarkdown>
+                              <Suspense fallback={<div className="py-8 text-center text-xs font-semibold text-slate-400">Loading module...</div>}>
+                                <ReportsMarkdownView content={activeReport.content} />
+                              </Suspense>
                             </div>
                           </div>
                         </div>
@@ -3923,7 +4060,9 @@ Please structure and format the report beautifully using Markdown syntax so it i
                   
                   <div className="prose prose-sm sm:prose max-w-none text-slate-800 leading-relaxed text-left font-sans">
                     <div id="ai-employee-report-content" className="bg-white p-6 sm:p-10 rounded-xl border border-slate-200 shadow-sm">
-                      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{aiEvaluationResult}</ReactMarkdown>
+                      <Suspense fallback={<div className="py-8 text-center text-xs font-semibold text-slate-400">Loading module...</div>}>
+                        <ReportsMarkdownView content={aiEvaluationResult} />
+                      </Suspense>
                     </div>
                   </div>
                 </div>
@@ -3937,67 +4076,12 @@ Please structure and format the report beautifully using Markdown syntax so it i
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            {/* Task Status Distribution */}
-            <div className="panel-card">
-              <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center">
-                <PieChartIcon className="w-5 h-5 mr-2 text-primary" /> Task Status Distribution
-              </h3>
-              <div className="h-72">
-                {taskStatusData.length > 0 && taskStatusData.some(d => d.value > 0) ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={taskStatusData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={60}
-                        outerRadius={90}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        {taskStatusData.map((entry, index) => {
-                          const colors = ['#f59e0b', '#3b82f6', '#10b981']; // Pending (amber), In Progress (blue), Completed (green)
-                          return <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />;
-                        })}
-                      </Pie>
-                      <Tooltip 
-                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)' }}
-                      />
-                      <Legend verticalAlign="bottom" height={36} iconType="circle" />
-                    </PieChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-slate-500 text-sm">No task data available</div>
-                )}
-              </div>
-            </div>
-
-            {/* Tasks By Product */}
-            <div className="panel-card">
-              <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center">
-                <BarChart2 className="w-5 h-5 mr-2 text-primary" /> Tasks By Product
-              </h3>
-              <div className="h-72">
-                {tasksByProductData.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={tasksByProductData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                      <XAxis dataKey="product" axisLine={false} tickLine={false} tick={{ fontSize: 12 }} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12 }} />
-                      <Tooltip cursor={{ fill: '#F1F5F9' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)' }} />
-                      <Legend iconType="circle" />
-                      <Bar dataKey="completed" name="Completed" stackId="a" fill="#10b981" radius={[0, 0, 4, 4]} />
-                      <Bar dataKey="inProgress" name="In Progress" stackId="a" fill="#3b82f6" />
-                      <Bar dataKey="pending" name="Pending" stackId="a" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-slate-500 text-sm">No product data available</div>
-                )}
-              </div>
-            </div>
-          </div>
+          <Suspense fallback={<div className="py-8 text-center text-xs font-semibold text-slate-400">Loading module...</div>}>
+            <ReportsSystemCharts
+              taskStatusData={taskStatusData}
+              tasksByProductData={tasksByProductData}
+            />
+          </Suspense>
           
           {/* Quick Stats */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -4023,35 +4107,39 @@ Please structure and format the report beautifully using Markdown syntax so it i
 
       {/* AI Daily Reports Summarizer & Interactive Audio Reader Modal */}
       {isSummarizerModalOpen && (
-        <AiReportSummarizerModal
-          isOpen={isSummarizerModalOpen}
-          onClose={() => {
-            setIsSummarizerModalOpen(false);
-            setSummarizerPreselect(null);
-          }}
-          reports={reports}
-          users={users}
-          initialDate={summarizerPreselect?.date}
-          initialUserId={summarizerPreselect?.userId}
-        />
+        <Suspense fallback={<div className="py-8 text-center text-xs font-semibold text-slate-400">Loading module...</div>}>
+          <AiReportSummarizerModal
+            isOpen={isSummarizerModalOpen}
+            onClose={() => {
+              setIsSummarizerModalOpen(false);
+              setSummarizerPreselect(null);
+            }}
+            reports={reports}
+            users={users}
+            initialDate={summarizerPreselect?.date}
+            initialUserId={summarizerPreselect?.userId}
+          />
+        </Suspense>
       )}
 
       {/* Fuzzy Matching Link Task to Report Modal */}
       {isLinkTaskModalOpen && (
-        <LinkTaskToReportModal
-          isOpen={isLinkTaskModalOpen}
-          onClose={() => {
-            setIsLinkTaskModalOpen(false);
-            setLinkingTaskReport(null);
-          }}
-          report={linkingTaskReport}
-          tasks={tasks}
-          users={users}
-          phases={phases}
-          onUpdated={(reportId, updatedTaskIds) => {
-            setReports(prev => prev.map(r => r.id === reportId ? { ...r, selectedTasks: updatedTaskIds } : r));
-          }}
-        />
+        <Suspense fallback={<div className="py-8 text-center text-xs font-semibold text-slate-400">Loading module...</div>}>
+          <LinkTaskToReportModal
+            isOpen={isLinkTaskModalOpen}
+            onClose={() => {
+              setIsLinkTaskModalOpen(false);
+              setLinkingTaskReport(null);
+            }}
+            report={linkingTaskReport}
+            tasks={tasks}
+            users={users}
+            phases={phases}
+            onUpdated={(reportId, updatedTaskIds) => {
+              setReports(prev => prev.map(r => r.id === reportId ? { ...r, selectedTasks: updatedTaskIds } : r));
+            }}
+          />
+        </Suspense>
       )}
     </motion.div>
   );
