@@ -274,7 +274,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             };
 
             // Check if user is banned or blocked
-            if (data.isBlocked || (currentUser.email && currentUser.email.toLowerCase().includes('alaa')) || (data.name && data.name.toLowerCase().includes('alaa'))) {
+            if (data.isBlocked) {
               setBlockedMessage('Your account access has been restricted by an administrator. Please contact the lab admin for assistance.');
               await signOut(auth);
               setUser(null);
@@ -353,7 +353,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
 
             // If pre-created account was already blocked, block sign-in immediately
-            if (inheritedFields.isBlocked || (currentUser.email && currentUser.email.toLowerCase().includes('alaa'))) {
+            if (inheritedFields.isBlocked) {
               setBlockedMessage('Your account access has been restricted by an administrator. Please contact the lab admin for assistance.');
               await signOut(auth);
               setUser(null);
