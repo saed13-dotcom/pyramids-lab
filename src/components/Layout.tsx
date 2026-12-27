@@ -389,35 +389,32 @@ export default function Layout() {
   }, [activeUid, profile?.isFallback]);
 
   const renderSidebarContent = () => {
-    const coreWork = [
+    const coreEngineering = [
       { name: 'Dashboard', path: '/', icon: LayoutDashboard },
+      { name: 'Products Hub', path: '/products', icon: Package },
       { name: 'Tasks', path: '/tasks', icon: CheckSquare, badge: taskCount > 0 ? taskCount : undefined },
       { name: 'Reports Hub', path: '/reports', icon: FileText },
+    ];
+
+    const operationsAndTeam = [
+      ...((isAdmin || isHardware) ? [{ name: 'Inventory & BOM', path: '/inventory', icon: Database }] : []),
+      { name: 'Files & Drive', path: '/files', icon: Folder },
+      { name: 'Team Hub', path: '/team', icon: Users },
+      ...(isAdmin ? [{ name: 'GTM Timeline', path: '/gtm-timeline', icon: Calendar }] : []),
+      ...(isAdmin ? [{ name: 'Projects & Pitches', path: '/projects-pitches', icon: Presentation }] : []),
+    ];
+
+    const intelligenceAndOps = [
+      { name: isAdmin ? 'AI Agent & Performance' : 'AI Assistant', path: '/assistant', icon: Sparkles },
+      { name: 'Team Chat', path: '/chat', icon: MessageSquare },
       ...(isAdmin ? [{ name: 'Activity Log', path: '/activity-log', icon: Activity }] : []),
     ];
 
-    const productsAndStock = [
-      { name: 'Products Hub', path: '/products', icon: Package },
-      ...((isAdmin || isHardware) ? [{ name: 'Inventory & BOM', path: '/inventory', icon: Database }] : []),
-      { name: 'Files', path: '/files', icon: Folder },
-    ];
-
-    const teamAndPlanning = [
-      { name: 'Team Hub', path: '/team', icon: Users },
-      ...(isAdmin ? [{ name: 'Projects & Pitches', path: '/projects-pitches', icon: Presentation }] : []),
-      ...(isAdmin ? [{ name: 'GTM Timeline', path: '/gtm-timeline', icon: Calendar }] : []),
-    ];
-
-    const collaboration = [
-      { name: 'Chat', path: '/chat', icon: MessageSquare },
-      { name: isAdmin ? 'AI Agent & Performance' : 'AI Assistant', path: '/assistant', icon: Sparkles },
-    ];
-
-    const renderNavSection = (title: string, sectionItems: typeof coreWork) => {
+    const renderNavSection = (title: string, sectionItems: typeof coreEngineering) => {
       if (sectionItems.length === 0) return null;
       return (
-        <div className="space-y-1 pb-2.5">
-          <p className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">{title}</p>
+        <div className="space-y-1 pb-3">
+          <p className="px-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">{title}</p>
           {sectionItems.map((item) => (
             <NavLink
               key={item.name}
@@ -425,10 +422,10 @@ export default function Layout() {
               onClick={() => setIsMobileMenuOpen(false)}
               className={({ isActive }) =>
                 cn(
-                  'group relative flex items-center justify-between px-3 py-2 rounded-xl transition-colors duration-150 font-medium text-xs',
-                  isActive 
-                    ? 'bg-slate-900 text-white font-semibold shadow-xs' 
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
+                  'group relative flex items-center justify-between px-3 py-2 rounded-xl transition-all duration-150 font-medium text-xs',
+                  isActive
+                    ? 'bg-[#2098D0]/15 text-white font-semibold border border-[#2098D0]/30 shadow-xs'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/70 border border-transparent'
                 )
               }
             >
@@ -436,16 +433,16 @@ export default function Layout() {
                 <>
                   <div className="flex items-center min-w-0">
                     <item.icon className={cn(
-                      "mr-2.5 h-4 w-4 flex-shrink-0 transition-colors", 
-                      isActive ? "text-blue-400" : "text-slate-400 group-hover:text-slate-700"
+                      "mr-2.5 h-4 w-4 flex-shrink-0 transition-colors",
+                      isActive ? "text-[#38BDF8]" : "text-slate-500 group-hover:text-slate-200"
                     )} />
                     <span className="truncate">{item.name}</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {item.badge !== undefined && (
                        <span className={cn(
-                          "inline-flex h-4.5 min-w-[18px] items-center justify-center px-1 rounded-full text-[9px] font-bold transition-colors",
-                          isActive ? "bg-blue-500 text-white" : "bg-slate-200/80 text-slate-700"
+                          "inline-flex h-4.5 min-w-[18px] items-center justify-center px-1.5 rounded-full text-[9px] font-bold transition-colors",
+                          isActive ? "bg-[#2098D0] text-white" : "bg-slate-800 text-slate-300 border border-slate-700"
                        )}>
                           {item.badge}
                        </span>
@@ -461,25 +458,32 @@ export default function Layout() {
 
     return (
       <>
-        <div className="p-5 pb-3 hidden lg:flex items-center justify-between border-b border-slate-100">
-          <Logo className="h-7" />
+        <div className="px-5 py-4 hidden lg:flex items-center justify-between border-b border-slate-800/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#2098D0]/20 border border-[#2098D0]/40 flex items-center justify-center text-[#38BDF8] font-extrabold text-xs shrink-0">
+              SPX
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-white tracking-tight truncate">Smart Pyramids Lab</p>
+              <p className="text-[10px] text-slate-400 font-medium truncate">R&amp;D Engineering Hub</p>
+            </div>
+          </div>
         </div>
         
-        <nav aria-label="Main navigation" className="flex-1 px-3 space-y-3 overflow-y-auto pt-4 custom-scrollbar">
-          {renderNavSection('Workspace', coreWork)}
-          {renderNavSection('Products & Stock', productsAndStock)}
-          {renderNavSection('Team & Planning', teamAndPlanning)}
-          {renderNavSection('Communication', collaboration)}
+        <nav aria-label="Main navigation" className="flex-1 px-3 space-y-2 overflow-y-auto pt-4 custom-scrollbar">
+          {renderNavSection('Core Engineering', coreEngineering)}
+          {renderNavSection('Operations & Stock', operationsAndTeam)}
+          {renderNavSection('Intelligence & Ops', intelligenceAndOps)}
         </nav>
 
-        <div className="p-3 mt-auto border-t border-slate-100 bg-slate-50/50">
-          <div className="bg-white rounded-xl p-3 border border-slate-200/70 shadow-2xs space-y-2.5">
+        <div className="p-3 mt-auto border-t border-slate-800/80 bg-[#080E1A]">
+          <div className="bg-slate-900/90 rounded-xl p-3 border border-slate-800 space-y-2.5">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-[#2098D0]/20 border border-[#2098D0]/40 text-[#38BDF8] flex items-center justify-center font-bold text-xs shrink-0">
                 {profile?.name ? profile.name.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-semibold text-slate-900 truncate">
+                <p className="text-xs font-semibold text-white truncate">
                   {profile?.name || 'Team Member'}
                 </p>
                 <p className="text-[10px] text-slate-400 truncate uppercase font-bold tracking-wider">
@@ -490,13 +494,13 @@ export default function Layout() {
 
             {/* Centralized Drive note for admin */}
             {isPrimaryAdmin(profile?.email) && (
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
                 <span className="text-[9px] text-slate-400 font-medium truncate max-w-[120px]">
                   Drive: {profile.email}
                 </span>
                 <button 
                   onClick={handleReconnectDrive}
-                  className="text-[9px] font-bold text-blue-600 hover:text-blue-700 hover:underline"
+                  className="text-[9px] font-bold text-[#38BDF8] hover:text-sky-300 hover:underline cursor-pointer"
                 >
                   Sync
                 </button>
@@ -510,29 +514,29 @@ export default function Layout() {
                   setIsMobileMenuOpen(false);
                   setIsBackupModalOpen(true);
                 }}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[10px] font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[10px] font-bold text-slate-200 bg-slate-800/80 hover:bg-slate-800 border border-slate-700 transition-colors cursor-pointer"
                 title="Download all Firestore data and site source code"
               >
-                <Download className="w-3 h-3 text-slate-600" />
+                <Download className="w-3 h-3 text-[#38BDF8]" />
                 <span>Backup &amp; Export</span>
               </button>
             )}
 
             {/* Quick Actions Row */}
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
+            <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-1.5">
               {/* Push Toggle */}
               <button
                 onClick={pushStatus === 'subscribed' ? undefined : handleSubscribePush}
                 className={cn(
-                  "flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[10px] font-semibold border transition-all",
+                  "flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer",
                   pushStatus === 'subscribed' 
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default"
-                    : "bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200"
+                    ? "bg-emerald-950/60 text-emerald-300 border-emerald-700/50 cursor-default"
+                    : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 border-slate-700"
                 )}
                 title={pushStatus === 'subscribed' ? 'Notifications active' : 'Enable notifications'}
               >
                 {pushStatus === 'subscribed' ? (
-                  <Bell className="w-3 h-3 text-emerald-600" />
+                  <Bell className="w-3 h-3 text-emerald-400" />
                 ) : (
                   <BellOff className="w-3 h-3 text-slate-400" />
                 )}
@@ -550,7 +554,7 @@ export default function Layout() {
                     console.error('Logout error:', e);
                   }
                 }}
-                className="flex items-center justify-center py-1.5 px-2.5 text-[10px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors border border-rose-100 cursor-pointer"
+                className="flex items-center justify-center py-1.5 px-2.5 text-[10px] font-semibold text-rose-300 bg-rose-950/60 hover:bg-rose-900/60 rounded-lg transition-colors border border-rose-800/60 cursor-pointer"
                 title="Sign out of your session"
               >
                 <LogOut className="h-3 w-3 mr-1" />
@@ -642,7 +646,7 @@ export default function Layout() {
       )}
 
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-64 bg-white border-r border-slate-200/80 flex-col relative z-20 shrink-0">
+      <aside className="hidden lg:flex w-64 bg-[#0B1220] text-slate-200 border-r border-slate-800/80 flex-col relative z-20 shrink-0">
         {renderSidebarContent()}
       </aside>
 
@@ -651,15 +655,20 @@ export default function Layout() {
         <>
           <div 
             onClick={() => setIsMobileMenuOpen(false)}
-            className="fixed inset-0 bg-slate-900/40 z-40 lg:hidden"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-40 lg:hidden"
           />
-          <aside className="fixed top-0 left-0 bottom-0 w-[280px] max-w-[85vw] bg-white z-50 flex flex-col shadow-2xl lg:hidden">
-            <div className="flex items-center justify-between p-4 border-b border-slate-100 shrink-0">
-              <Logo className="h-6" />
+          <aside className="fixed top-0 left-0 bottom-0 w-[280px] max-w-[85vw] bg-[#0B1220] text-slate-200 z-50 flex flex-col shadow-2xl lg:hidden">
+            <div className="flex items-center justify-between p-4 border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-md bg-[#2098D0]/20 border border-[#2098D0]/40 flex items-center justify-center text-[#38BDF8] font-extrabold text-[10px]">
+                  SPX
+                </div>
+                <span className="text-xs font-extrabold text-white">Smart Pyramids Lab</span>
+              </div>
               <button 
                 type="button"
                 onClick={() => setIsMobileMenuOpen(false)} 
-                className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-xl transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+                className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
                 aria-label="Close navigation menu"
               >
                 <X className="w-5 h-5" />
@@ -695,7 +704,7 @@ export default function Layout() {
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#F8FAFC]">
         {/* Desktop Smart Top Header */}
         {isDesktop && (
-        <header className="hidden lg:flex h-14 bg-white border-b border-slate-200/80 px-8 items-center justify-between shrink-0 z-10">
+        <header className="hidden lg:flex h-14 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-8 items-center justify-between shrink-0 z-10">
           <div className="flex items-center gap-3 min-w-0">
             <div>
               <h1 className="text-sm font-bold text-slate-900 tracking-tight leading-tight">

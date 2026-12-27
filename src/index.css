@@ -2,9 +2,9 @@
 @plugin "@tailwindcss/typography";
 
 @theme {
-  --color-primary: #0F172A; /* Deep Slate/Navy */
+  --color-primary: #0B1220; /* SPX Deep Navy */
   --color-primary-foreground: #FFFFFF;
-  --color-accent: #2563EB; /* Royal Blue */
+  --color-accent: #2098D0; /* SPX Official Blue */
   --color-accent-foreground: #FFFFFF;
   
   --font-sans: "Inter", "Cairo", system-ui, -apple-system, sans-serif;

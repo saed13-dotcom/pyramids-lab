@@ -103,25 +103,39 @@ function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-4 py-8">
-      <div className="w-full max-w-sm">
-        <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-xl shadow-slate-200/50 border border-slate-100 flex flex-col items-center">
+    <div className="min-h-screen relative flex items-center justify-center bg-[#070D19] px-4 py-10 overflow-hidden">
+      {/* Subtle SPX radial ambiance */}
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_25%_20%,rgba(32,152,208,0.16),transparent_45%),radial-gradient(circle_at_80%_80%,rgba(15,23,42,0.9),transparent_55%)]" />
+      <div className="relative z-10 w-full max-w-md">
+        <div className="bg-[#0F172A]/90 backdrop-blur-xl p-7 sm:p-9 rounded-3xl shadow-2xl shadow-black/50 border border-slate-800/90 flex flex-col items-center">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#2098D0]/15 border border-[#2098D0]/30 text-[#5CC2F2] text-[11px] font-bold tracking-wider uppercase mb-5">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#2098D0] animate-pulse" />
+            <span>Smart Pyramids • SPX Lab</span>
+          </div>
+
+          <h1 className="text-2xl font-extrabold text-white tracking-tight text-center">
+            Smart Pyramids Lab
+          </h1>
+          <p className="text-xs text-slate-400 text-center mt-1.5 mb-6 leading-relaxed max-w-xs">
+            R&amp;D Engineering Portal — Hardware Lifecycle, Daily Reports, Pilot QC &amp; Team Operations
+          </p>
+
           {blockedMessage && (
-            <div className="w-full mb-5 p-4 bg-rose-50 border border-rose-200 rounded-2xl text-left">
+            <div className="w-full mb-5 p-4 bg-rose-950/60 border border-rose-500/40 rounded-2xl text-left">
               <div className="flex items-start gap-2.5">
-                <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-xs font-extrabold text-rose-900 uppercase tracking-wide">
+                  <h3 className="text-xs font-extrabold text-rose-200 uppercase tracking-wide">
                     Sign-In Access Restricted
                   </h3>
-                  <p className="text-xs font-medium text-rose-700 mt-1 leading-relaxed">
+                  <p className="text-xs font-medium text-rose-300 mt-1 leading-relaxed">
                     {blockedMessage}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={clearBlockedMessage}
-                  className="p-1 text-rose-400 hover:text-rose-700 rounded-lg transition-colors cursor-pointer"
+                  className="p-1 text-rose-400 hover:text-rose-200 rounded-lg transition-colors cursor-pointer"
                   aria-label="Dismiss notice"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -131,7 +145,7 @@ function Login() {
           )}
 
           {authError && (
-            <div className="w-full mb-4 p-3 bg-rose-50 border border-rose-100 rounded-xl text-xs font-semibold text-rose-700 text-center">
+            <div className="w-full mb-4 p-3 bg-rose-950/60 border border-rose-500/40 rounded-xl text-xs font-semibold text-rose-300 text-center">
               {authError}
             </div>
           )}
@@ -139,10 +153,10 @@ function Login() {
           <button
             onClick={handleSecureGoogleLogin}
             disabled={isSigningIn}
-            className="w-full flex items-center justify-center gap-3 py-3.5 px-6 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 text-sm font-bold rounded-2xl border border-slate-200 shadow-sm hover:shadow transition-all duration-150 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            className="w-full flex items-center justify-center gap-3 py-3.5 px-6 bg-white hover:bg-slate-100 active:scale-[0.99] text-slate-900 text-sm font-bold rounded-2xl shadow-lg shadow-black/20 transition-all duration-150 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
             {isSigningIn ? (
-              <span className="flex items-center gap-2.5 text-indigo-600">
+              <span className="flex items-center gap-2.5 text-[#2098D0]">
                 <Loader2 className="h-5 w-5 animate-spin" />
                 <span>Signing in...</span>
               </span>
@@ -170,6 +184,14 @@ function Login() {
               </>
             )}
           </button>
+
+          <div className="mt-6 pt-5 border-t border-slate-800/80 w-full flex items-center justify-center gap-4 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+            <span>EVT / DVT / PVT</span>
+            <span className="text-slate-700">•</span>
+            <span>SPX-Bus</span>
+            <span className="text-slate-700">•</span>
+            <span>Secure Auth</span>
+          </div>
         </div>
       </div>
     </div>
