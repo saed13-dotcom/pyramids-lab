@@ -490,13 +490,13 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     suite: 'home_core',
     priority: 'P1',
     subsystem: 'Manufacturing SKU',
-    name: 'Uplink Build Verification (Ethernet vs Wi-Fi Label)',
+    name: 'Model & Uplink Build Verification (Home H16/H32 vs Core C18/M18)',
     procedure:
-      'Verify flashed binary matches unit SKU label (Home 16/32CH or Core 16/32CH, Ethernet or Wi-Fi) and factory ID is logged in Odoo/Sheet.',
-    passCriteria: '100% match between hardware SKU, flashed uplink image, Factory ID, and QC serial log.',
+      'Verify flashed binary & hardware match unit SKU label (Home H16/H32 with Ethernet+RTC vs Core C18/M18 with Wi-Fi+RS485) and Factory ID is logged in Odoo/Sheet.',
+    passCriteria: '100% match between hardware enclosure/SKU (SPX-HM-H16-EW / SPX-HM-H32-EWA / SPX-CR-C18-W / SPX-CR-M18-W), flashed image, Factory ID, and QC log.',
     tools: 'PC Flasher, Label Printer',
     defaultOwner: 'Operations / Amr',
-    notesHint: 'Compile-time uplink split check',
+    notesHint: 'Core = Wi-Fi+RS485 (6 DIN); Home = Eth+Wi-Fi+RS485+RTC (9/12.5 DIN)',
   },
 ];
 
@@ -510,14 +510,14 @@ export const PILOT_BATCH_60_UNITS: PilotUnitDef[] = [
   ...Array.from({ length: 20 }, (_, i) => ({
     unitCode: `HM-${String(i + 1).padStart(2, '0')}`,
     sku: 'SPX Home' as const,
-    variant: i < 10 ? '16CH' : '32CH',
+    variant: i < 10 ? 'H16 (8R/8DI)' : 'H32 (16R/16DI)',
     defaultUplink: 'Ethernet' as const,
   })),
   ...Array.from({ length: 20 }, (_, i) => ({
     unitCode: `CR-${String(i + 1).padStart(2, '0')}`,
     sku: 'SPX Core' as const,
-    variant: i < 10 ? '16CH' : '32CH',
-    defaultUplink: 'Ethernet' as const,
+    variant: i < 10 ? 'C18 (Sub/Standalone)' : 'M18 (Master Hub)',
+    defaultUplink: 'Wi-Fi' as const,
   })),
 ];
 
