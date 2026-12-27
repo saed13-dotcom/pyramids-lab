@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppDataProvider } from './contexts/AppDataContext';
 import { loginWithGoogle } from './firebase';
@@ -19,6 +19,7 @@ const Chat = lazy(() => import('./pages/Chat'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const ActivityLogPage = lazy(() => import('./pages/ActivityLog'));
 const GtmTimeline = lazy(() => import('./pages/GtmTimeline'));
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 
 function PageLoader() {
   return (
@@ -185,12 +186,14 @@ function Login() {
             )}
           </button>
 
-          <div className="mt-6 pt-5 border-t border-slate-800/80 w-full flex items-center justify-center gap-4 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+          <div className="mt-6 pt-5 border-t border-slate-800/80 w-full flex flex-wrap items-center justify-center gap-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
             <span>EVT / DVT / PVT</span>
             <span className="text-slate-700">•</span>
             <span>SPX-Bus</span>
             <span className="text-slate-700">•</span>
-            <span>Secure Auth</span>
+            <Link to="/privacy" className="hover:text-[#5CC2F2] transition-colors">
+              Privacy Policy
+            </Link>
           </div>
         </div>
       </div>
@@ -203,6 +206,7 @@ function AppRoutes() {
     <Suspense fallback={<PageLoader />}>
       <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route
         path="/"
         element={
