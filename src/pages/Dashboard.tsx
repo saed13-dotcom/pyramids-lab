@@ -655,7 +655,9 @@ export default function Dashboard() {
       taskStatsByPhase.set(t.phaseId, cur);
     });
 
-    return products.map((product) => {
+    return products
+      .filter((product) => !product.status || product.status === 'Active')
+      .map((product) => {
       const productPhases = phasesByProduct.get(product.id) || [];
       let totalTasks = 0;
       let completedTasks = 0;
