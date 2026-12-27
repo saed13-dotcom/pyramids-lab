@@ -300,7 +300,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-RTC-01',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'RTC (DS1307)',
+    subsystem: 'SPX Home Only — RTC (DS1307)',
     name: 'R1 — VBAT Backfeed / Charging-Circuit Check',
     procedure:
       '1) Remove CR2032 battery.\n2) Power Gateway with 12V and measure empty battery holder voltage.\n3) Re-insert fresh 3.0V CR2032 on 12V and measure VBAT & reverse current.',
@@ -314,7 +314,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-RTC-02',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'RTC (DS1307)',
+    subsystem: 'SPX Home Only — RTC (DS1307)',
     name: 'R2 — 24-Hour Power-Off Retention & Drift Test',
     procedure:
       '1) Sync UTC via NTP & confirm DS1307 readback.\n2) Disconnect ALL power (12V + USB) for 24h (min 12h).\n3) Boot offline and compare RTC vs wall clock & measure VBAT drop.',
@@ -327,7 +327,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-RTC-03',
     suite: 'home_core',
     priority: 'P1',
-    subsystem: 'RTC (DS1307)',
+    subsystem: 'SPX Home Only — RTC (DS1307)',
     name: 'R3 — 20× Rapid Power-Cycle Corruption Test',
     procedure: 'Run 20 consecutive power-cycles (3s ON / 2s OFF) on 12V while offline.',
     passCriteria: 'RTC never resets to 2000-01-01; CH = 0; Africa/Cairo NVS timezone & schedule table intact.',
@@ -338,7 +338,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-RTC-04',
     suite: 'home_core',
     priority: 'P1',
-    subsystem: 'RTC & Schedules',
+    subsystem: 'SPX Home Only — RTC & Schedules',
     name: 'R4 — Offline Schedule Execution & Cairo DST Check',
     procedure:
       'Boot offline with saved Africa/Cairo DST policy (a03a3dc) and trigger local + child schedules via PC Editor.',
@@ -351,7 +351,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-ETH-01',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Ethernet (LAN8720AI)',
+    subsystem: 'SPX Home Only — Ethernet (LAN8720AI)',
     name: 'E1 — 30-Boot Cold PHY OUI Reliability Test',
     procedure:
       'Power strictly from 12V (not USB). Run 20 cold boots with Ethernet cable plugged + 10 cold boots with cable unplugged.',
@@ -364,7 +364,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-ETH-02',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Ethernet (LAN8720AI)',
+    subsystem: 'SPX Home Only — Ethernet (LAN8720AI)',
     name: 'E2 — Link-Up Latency Isolation (2 Switches)',
     procedure:
       'Run 10 boots on Router A + 10 boots on Switch B with known-good Cat5e/6 cable; log PHY init, Link Up, DHCP IP, MQTT timestamps.',
@@ -377,7 +377,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-ETH-03',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Ethernet (LAN8720AI)',
+    subsystem: 'SPX Home Only — Ethernet (LAN8720AI)',
     name: 'E3 — 60s Cable Unplug / Replug Recovery',
     procedure:
       'Unplug Ethernet cable for 60s while online; verify local inputs/relays/interlocks work; replug cable. Repeat 5 times.',
@@ -389,7 +389,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-ETH-04',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Ethernet + Modbus',
+    subsystem: 'SPX Home Only — Ethernet + Modbus',
     name: 'E4 — 12-Hour Stability & Heap Soak Test',
     procedure:
       'Run Gateway on Ethernet + 2× relay_board_8 slaves for 12h with periodic LAN HTTPS reads & MQTT relay commands every 5 min.',
@@ -401,7 +401,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-MOD-01',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Relay Board 8 (HW)',
+    subsystem: 'Core & Home — Relay Board 8 (HW)',
     name: 'Incoming PCB Continuity QC (All 8 Channels)',
     procedure:
       'Run avometer continuity test across all 8 input terminals → ULN → ESP32 GPIOs (4,16,17,21,22,26,27,14) and relay outputs.',
@@ -414,7 +414,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-MOD-02',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Modbus Identity',
+    subsystem: 'Core & Home — Modbus Identity',
     name: 'Slave Power-Cycle Address Persistence & Recovery',
     procedure:
       'Commission 2× relay_board_8 (Factory IDs in 0x1A000). Power-cycle slaves individually, then reboot Gateway.',
@@ -426,7 +426,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-MOD-03',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Modbus Safety',
+    subsystem: 'Core & Home — Modbus Safety',
     name: 'Offline Slave Address Reservation (NVS)',
     procedure: 'Power OFF Slave #1, reboot Gateway, then commission a new Slave #3.',
     passCriteria: "Gateway preserves Slave #1's address in NVS and assigns Slave #3 a free address (zero collision).",
@@ -438,7 +438,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-MOD-04',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Performance',
+    subsystem: 'Core & Home — Performance',
     name: 'Input-to-Output End-to-End Latency Check',
     procedure:
       'Trigger physical input on relay_board_8 controlling a Gateway or Slave relay; measure physical delay (10 trials).',
@@ -450,7 +450,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-RUL-01',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Interlock Safety',
+    subsystem: 'Core & Home — Interlock Safety',
     name: 'Curtain/Motor Interlock & 50ms Break-Before-Make',
     procedure:
       'Configure interlock pair via PC Editor; command opposite relay ON via MQTT, LAN HTTPS, and physical input rule.',
@@ -463,7 +463,7 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     id: 'HC-RUL-02',
     suite: 'home_core',
     priority: 'P0',
-    subsystem: 'Ordered Rules',
+    subsystem: 'Core & Home — Ordered Rules',
     name: 'Multi-Action Ordered Input Rules (9bd912d) Validation',
     procedure:
       'Configure 3–8 ordered actions on local & child relays via PC Editor; verify execution order, HTTPS readback, and reboot persistence.',
@@ -477,9 +477,9 @@ export const DVT_TEST_CATALOG: DvtTestItem[] = [
     suite: 'home_core',
     priority: 'P0',
     subsystem: 'App & Cloud (V1)',
-    name: 'Ethernet Provisioning & Home MQTT ACL Revocation',
+    name: 'Home Ethernet & Core Wi-Fi Provisioning + MQTT ACL Revocation',
     procedure:
-      '1) Provision Gateway via Flutter Ethernet flow (_spx-setup._tcp.local).\n2) Share Home to User B, then revoke User B access.',
+      '1) Provision SPX Home via Ethernet (_spx-setup._tcp.local) and SPX Core via Wi-Fi SoftAP.\n2) Share Home to User B, then revoke User B access.',
     passCriteria: 'Provisioning succeeds cleanly; User B immediately loses MQTT & LAN control upon revocation.',
     tools: '2 Android Phones, EMQX',
     defaultOwner: 'Marwan / Khedrawy',
@@ -616,14 +616,25 @@ export function computeDvtSummary(
   };
 }
 
-export function computePilotUnitVerdict(record?: PilotUnitRecord): QcUnitGateStatus {
-  const gates: QcUnitGateStatus[] = [
-    record?.pcbPower || 'Pending',
-    record?.rtcTouch || 'Pending',
-    record?.relaysInputs || 'Pending',
-    record?.networkClaim || 'Pending',
-    record?.burnIn || 'Pending',
-  ];
+export function computePilotUnitVerdict(
+  record?: PilotUnitRecord,
+  sku?: PilotUnitDef['sku']
+): QcUnitGateStatus {
+  const gates: QcUnitGateStatus[] =
+    sku === 'SPX Core'
+      ? [
+          record?.pcbPower || 'Pending',
+          record?.relaysInputs || 'Pending',
+          record?.networkClaim || 'Pending',
+          record?.burnIn || 'Pending',
+        ]
+      : [
+          record?.pcbPower || 'Pending',
+          record?.rtcTouch || 'Pending',
+          record?.relaysInputs || 'Pending',
+          record?.networkClaim || 'Pending',
+          record?.burnIn || 'Pending',
+        ];
   if (gates.some((g) => g === 'FAIL')) return 'FAIL';
   if (gates.every((g) => g === 'PASS')) return 'PASS';
   return 'Pending';

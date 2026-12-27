@@ -129,7 +129,7 @@ export default function DvtPilotQcTab() {
     let passed = 0;
     let failed = 0;
     for (const def of PILOT_BATCH_60_UNITS) {
-      const v = computePilotUnitVerdict(pilotUnits[def.unitCode]);
+      const v = computePilotUnitVerdict(pilotUnits[def.unitCode], def.sku);
       if (v === 'PASS') passed += 1;
       else if (v === 'FAIL') failed += 1;
     }
@@ -616,8 +616,13 @@ export default function DvtPilotQcTab() {
               <tbody className="divide-y divide-slate-100 text-xs">
                 {filteredUnits.map((def) => {
                   const rec = pilotUnits[def.unitCode] || {};
-                  const verdict = computePilotUnitVerdict(rec);
-                  const uplink = rec.uplink || def.defaultUplink;
+                  const verdict = computePilotUnitVerdict(rec, def.sku);
+                  const uplink =
+                    def.sku === 'SPX Core'
+                      ? 'Wi-Fi + RS-485'
+                      : def.sku === 'SPX Smart Switch'
+                        ? 'Wi-Fi'
+                        : rec.uplink || def.defaultUplink;
                   const fIdDraft = factoryIdDrafts[def.unitCode] ?? rec.factoryId ?? '';
 
                   return (
@@ -654,19 +659,34 @@ export default function DvtPilotQcTab() {
                         />
                       </td>
                       <td className="py-2.5 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void updatePilotUnit(def.unitCode, {
-                              uplink: uplink === 'Wi-Fi' ? 'Ethernet' : 'Wi-Fi',
-                            })
-                          }
-                          className="px-2 py-1 rounded-md text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 cursor-pointer"
-                        >
-                          {uplink}
-                        </button>
+                        {def.sku === 'SPX Home' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updatePilotUnit(def.unitCode, {
+                                uplink: uplink === 'Wi-Fi' ? 'Ethernet' : 'Wi-Fi',
+                              })
+                            }
+                            className="px-2 py-1 rounded-md text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 cursor-pointer"
+                          >
+                            {uplink}
+                          </button>
+                        ) : (
+                          <span className="inline-block px-2 py-1 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
+                            {uplink}
+                          </span>
+                        )}
                       </td>
                       {UNIT_GATE_FIELDS.map((g) => {
+                        if (def.sku === 'SPX Core' && g.key === 'rtcTouch') {
+                          return (
+                            <td key={g.key} className="py-2.5 px-1.5 text-center">
+                              <span className="inline-block w-[74px] py-1 rounded-md text-[9px] font-bold bg-slate-50 text-slate-400 border border-slate-200 whitespace-nowrap">
+                                N/A (No RTC)
+                              </span>
+                            </td>
+                          );
+                        }
                         const val: QcUnitGateStatus = rec[g.key] || 'Pending';
                         return (
                           <td key={g.key} className="py-2.5 px-1.5 text-center">

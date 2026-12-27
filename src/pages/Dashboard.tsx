@@ -249,7 +249,7 @@ export default function Dashboard() {
     let failed = 0;
     let pending = 0;
     for (const def of PILOT_BATCH_60_UNITS) {
-      const verdict = computePilotUnitVerdict(pilotUnits[def.unitCode]);
+      const verdict = computePilotUnitVerdict(pilotUnits[def.unitCode], def.sku);
       if (verdict === 'PASS') passed += 1;
       else if (verdict === 'FAIL') failed += 1;
       else pending += 1;
@@ -1012,7 +1012,7 @@ export default function Dashboard() {
                     </span>
                   </div>
                   <p className="text-[10px] font-semibold text-slate-400 mt-2">
-                    RTC, Ethernet, schedules &amp; ACL
+                    Home: Eth &amp; RTC · Core: Wi-Fi &amp; RS-485
                   </p>
                 </button>
 
