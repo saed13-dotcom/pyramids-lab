@@ -1,0 +1,13 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+uploads/
+admin-drive-tokens.json
+vapid-keys.json
+push-subscriptions.json
+hostinger-deploy/*.zip

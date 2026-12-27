@@ -1,0 +1,506 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the R&D Team Task Tracker.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The unique identifier of the user." },
+        "name": { "type": "string", "description": "The full name of the user." },
+        "role": { "type": "string", "enum": ["admin", "hardware", "firmware", "cloud"], "description": "The role of the user." },
+        "email": { "type": "string", "format": "email", "description": "The email address of the user." },
+        "canViewAllReports": { "type": "boolean", "description": "Whether the user can view all team daily reports." },
+        "isBlocked": { "type": "boolean", "description": "Whether the user account has been blocked by an administrator." },
+        "blockedAt": { "type": "string", "description": "ISO timestamp when the account was blocked." },
+        "blockedBy": { "type": "string", "description": "UID of the administrator who blocked the account." },
+        "blockedReason": { "type": "string", "description": "Reason for blocking the account (e.g., Left company)." }
+      },
+      "required": ["uid", "name", "role", "email"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "A product being developed by the R&D team.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "The name of the product." },
+        "description": { "type": "string", "description": "A description of the product." },
+        "status": { "type": "string", "enum": ["Active", "Completed", "On Hold"], "description": "The current status of the product." },
+        "ownerId": { "type": "string", "description": "UID of the owner of this product." }
+      },
+      "required": ["name", "description", "status"]
+    },
+    "Phase": {
+      "title": "Phase",
+      "description": "A development phase of a product.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "The ID of the product this phase belongs to." },
+        "name": { "type": "string", "description": "The name of the phase." },
+        "order": { "type": "number", "description": "The sequential order of the phase." },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed"], "description": "The status of the phase." },
+        "dependencyPhaseId": { "type": "string", "description": "ID of previous phase this depends on." },
+        "ownerId": { "type": "string", "description": "UID of the owner of this phase." }
+      },
+      "required": ["productId", "name", "order"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "A task within a phase.",
+      "type": "object",
+      "properties": {
+        "phaseId": { "type": "string", "description": "The ID of the phase this task belongs to." },
+        "title": { "type": "string", "description": "The title of the task." },
+        "assignedTo": { "type": "string", "description": "The UID of the user assigned to this task." },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed"], "description": "The status of the task." },
+        "expectedOutput": { "type": "string", "description": "The expected output or deliverable for this task." },
+        "estimatedEffort": { "type": "number", "description": "Estimated effort in hours or points." },
+        "dueDate": { "type": "string", "description": "The due date of the task (YYYY-MM-DD)." },
+        "attachments": {
+          "type": "array",
+          "description": "List of uploaded files/deliverables.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "url": { "type": "string" },
+              "type": { "type": "string" },
+              "size": { "type": "number" },
+              "uploadedAt": { "type": "string" },
+              "uploadedBy": { "type": "string" }
+            }
+          }
+        }
+      },
+      "required": ["phaseId", "title", "assignedTo", "status", "expectedOutput"]
+    },
+    "DailyReport": {
+      "title": "DailyReport",
+      "description": "A daily report submitted by a team member.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The UID of the user submitting the report." },
+        "date": { "type": "string", "description": "The date of the report (YYYY-MM-DD)." },
+        "hoursWorked": { "type": "number", "description": "The number of hours worked." },
+        "accomplishments": { "type": "string", "description": "What was accomplished today." },
+        "blockers": { "type": "string", "description": "Any blockers encountered." }
+      },
+      "required": ["uid", "date", "hoursWorked", "accomplishments", "blockers"]
+    },
+    "File": {
+      "title": "File",
+      "description": "A file attachment uploaded to a task or report.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "The name of the file." },
+        "url": { "type": "string", "description": "The URL of the file." },
+        "type": { "type": "string", "description": "The MIME type of the file." },
+        "size": { "type": "number", "description": "The size of the file in bytes." },
+        "uploadedAt": { "type": "string", "description": "ISO timestamp of upload." },
+        "uploadedBy": { "type": "string", "description": "UID of the user who uploaded." },
+        "sourceId": { "type": "string", "description": "ID of the task or report." },
+        "sourceTitle": { "type": "string", "description": "Title of the task or report." },
+        "sourceType": { "type": "string", "enum": ["Task", "Report"], "description": "Type of the source document." }
+      },
+      "required": ["name", "url", "type", "size", "uploadedAt", "uploadedBy", "sourceId", "sourceTitle", "sourceType"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "A comment on a task.",
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string", "description": "The ID of the task this comment belongs to." },
+        "text": { "type": "string", "description": "The comment text." },
+        "createdBy": { "type": "string", "description": "The UID of the user who created the comment." },
+        "createdAt": { "type": "string", "description": "ISO timestamp of creation." }
+      },
+      "required": ["taskId", "text", "createdBy", "createdAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A direct chat message.",
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "description": "The message text." },
+        "createdBy": { "type": "string", "description": "The UID of the user who created the message." },
+        "createdAt": { "type": "string", "description": "ISO timestamp of creation." },
+        "threadId": { "type": "string", "description": "Unique identifier for the direct conversation (e.g., uid1_uid2)." },
+        "parentId": { "type": "string", "description": "ID of parent message if this is a reply (thread)." },
+        "pinned": { "type": "boolean", "description": "Whether the message is pinned." },
+        "editedAt": { "type": "string", "description": "ISO timestamp of the last edit." },
+        "reactions": { "type": "object", "description": "Map of reaction emojis to arrays of UIDs who reacted." },
+        "mentions": { "type": "array", "items": { "type": "string" }, "description": "Array of UIDs mentioned in the message." },
+        "attachments": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Array of files attached to the message."
+        }
+      },
+      "required": ["text", "createdBy", "createdAt", "threadId"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "A system or team-generated activity log to track project progress.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["task_created", "task_completed", "task_updated", "product_created", "product_updated", "phase_created", "phase_updated", "report_submitted", "comment_added", "file_uploaded"], "description": "The category of activity." },
+        "userId": { "type": "string", "description": "UID of the user who performed the activity." },
+        "userName": { "type": "string", "description": "Name of the user." },
+        "userRole": { "type": "string", "description": "Role of the user." },
+        "targetId": { "type": "string", "description": "ID of the target entity (e.g., taskId, productId)." },
+        "targetTitle": { "type": "string", "description": "Title or display name of the target entity." },
+        "description": { "type": "string", "description": "Detailed human-readable log message." },
+        "timestamp": { "type": "string", "description": "ISO timestamp of the activity." }
+      },
+      "required": ["type", "userId", "userName", "description", "timestamp"]
+    },
+    "ProductPhaseReport": {
+      "title": "ProductPhaseReport",
+      "description": "A gate/phase report submitted by an R&D team member for a product development level.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "The ID or name of the product." },
+        "phaseName": { "type": "string", "description": "The name of the development phase (EVT/DVT/PVT)." },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High"], "description": "The priority level of the report." },
+        "summary": { "type": "string", "description": "Detailed gate status assessment/summary." },
+        "submittedBy": { "type": "string", "description": "UID of the team member submitting this report." },
+        "submittedByName": { "type": "string", "description": "Name of the team member." },
+        "submittedByEmail": { "type": "string", "description": "Email address of the team member." },
+        "submittedAt": { "type": "string", "description": "ISO timestamp of submission." },
+        "status": { "type": "string", "description": "Review status of the report (e.g., Pending Review)." }
+      },
+      "required": ["productId", "phaseName", "priority", "summary", "submittedBy", "submittedByName", "submittedAt"]
+    },
+    "GtmTechnician": {
+      "title": "GtmTechnician",
+      "description": "Technician tracked in the Egypt 2026 GTM pipeline.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "region": { "type": "string" },
+        "certificationDate": { "type": "string" },
+        "demoKitDispatched": { "type": "boolean" },
+        "assignedLeads": { "type": "number" },
+        "convertedProjects": { "type": "number" }
+      },
+      "required": ["id", "name", "region"]
+    },
+    "GtmVilla": {
+      "title": "GtmVilla",
+      "description": "B2C Villa or Retrofit projects tracked for SPX entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "clientName": { "type": "string" },
+        "location": { "type": "string" },
+        "hardwareSwitchesCount": { "type": "number" },
+        "hardwareRelayChannels": { "type": "number" },
+        "totalContractValueEGP": { "type": "number" },
+        "installationDate": { "type": "string" },
+        "technicianAssigned": { "type": "string" }
+      },
+      "required": ["id", "clientName", "location"]
+    },
+    "GtmPilot": {
+      "title": "GtmPilot",
+      "description": "B2B Enterprise pilot projects tracked in Egypt 2026.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "clientName": { "type": "string" },
+        "spaceType": { "type": "string" },
+        "connectionType": { "type": "string" },
+        "esgEnergySavedPercent": { "type": "number" },
+        "caseStudyPublished": { "type": "boolean" }
+      },
+      "required": ["id", "clientName", "spaceType"]
+    },
+    "GtmCampaign": {
+      "title": "GtmCampaign",
+      "description": "Integrated Marketing and Sales GTM sub-campaigns.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tier": { "type": "string" },
+        "persona": { "type": "string" },
+        "messagingHook": { "type": "string" },
+        "metaAdsBudget": { "type": "number" },
+        "linkedinBudget": { "type": "number" },
+        "fieldEventCost": { "type": "number" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "tier", "persona", "messagingHook"]
+    },
+    "GtmPhaseState": {
+      "title": "GtmPhaseState",
+      "description": "Customizable states/phases tracking.",
+      "type": "object",
+      "properties": {
+        "phaseId": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["phaseId", "status"]
+    },
+    "GtmBudget": {
+      "title": "GtmBudget",
+      "description": "Monthly GTM resource and budget allocation (planned vs actual) over the 8-month runway.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "month": { "type": "string", "description": "e.g. Jul 2026, Aug 2026, etc." },
+        "plannedMarketing": { "type": "number" },
+        "actualMarketing": { "type": "number" },
+        "plannedRandD": { "type": "number" },
+        "actualRandD": { "type": "number" },
+        "plannedEvents": { "type": "number" },
+        "actualEvents": { "type": "number" },
+        "plannedOps": { "type": "number" },
+        "actualOps": { "type": "number" }
+      },
+      "required": ["id", "month"]
+    },
+    "ReportingSummary": {
+      "title": "ReportingSummary",
+      "description": "Consolidated live snapshot of laboratory metrics, daily samples, equipment, inventory, and alerts for external AI assistants and reporting.",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string" },
+        "metadata": { "type": "object" },
+        "overview": { "type": "object" },
+        "samplesBreakdown": { "type": "object" },
+        "inventorySummary": { "type": "object" },
+        "equipmentHealth": { "type": "object" },
+        "criticalAlerts": { "type": "array" },
+        "dailyReportsList": {
+          "type": "array",
+          "description": "List of recent daily engineering reports with id, engineer, date, summary, hours, and blockers."
+        },
+        "tasksList": {
+          "type": "array",
+          "description": "List of current and completed tasks with status (completed/in_progress/overdue), priority, and completedAt."
+        },
+        "completedTasksSummary": {
+          "type": "array",
+          "description": "Summary of recently completed tasks."
+        },
+        "employees": {
+          "type": "array",
+          "description": "List of team employees with id, name, and role."
+        },
+        "employeesList": {
+          "type": "array",
+          "description": "Alias for employees list."
+        }
+      },
+      "required": ["updatedAt", "overview"]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "A scheduled or instant reminder broadcast to team members (such as 9 PM daily updates).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Title of the reminder." },
+        "message": { "type": "string", "description": "Detailed notification message." },
+        "scheduledTime": { "type": "string", "description": "Scheduled time (e.g. 21:00)." },
+        "targetTimezone": { "type": "string", "description": "Target timezone for reminder calculation." },
+        "targetRole": { "type": "string", "description": "Target role (all, hardware, firmware, cloud, designer, admin)." },
+        "priority": { "type": "string", "enum": ["Normal", "High", "Urgent"], "description": "Priority level." },
+        "type": { "type": "string", "description": "Category or template type." },
+        "active": { "type": "boolean", "description": "Whether daily recurring trigger is enabled." },
+        "createdBy": { "type": "string", "description": "UID of creator." },
+        "createdByName": { "type": "string", "description": "Name of creator." },
+        "lastSentAt": { "type": "string", "description": "ISO timestamp of last send." },
+        "createdAt": { "type": "string", "description": "ISO timestamp of creation." }
+      },
+      "required": ["title", "message", "scheduledTime"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "An in-app notification delivered to a user or team channel.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Notification title." },
+        "message": { "type": "string", "description": "Notification content." },
+        "type": { "type": "string", "description": "Category (e.g. 9pm_reminder, report_due, task_alert)." },
+        "recipientId": { "type": "string", "description": "Target user UID or 'all'." },
+        "senderId": { "type": "string", "description": "Sender UID or 'system'." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "read": { "type": "boolean", "description": "Whether notification has been acknowledged." },
+        "createdAt": { "type": "string", "description": "ISO timestamp of creation." },
+        "url": { "type": "string", "description": "Target in-app action link." }
+      },
+      "required": ["title", "message", "type", "createdAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "An electronic component lot stored in Lab Stock drawers with backward-compatible costing fields.",
+      "type": "object",
+      "properties": {
+        "mpn": { "type": "string", "description": "Manufacturer part number." },
+        "type": { "type": "string", "description": "Component category/type (e.g., Resistor, IC)." },
+        "value": { "type": "string", "description": "Component electrical value or primary label." },
+        "footprint": { "type": "string", "description": "PCB footprint or package." },
+        "description": { "type": "string", "description": "Optional component description." },
+        "notes": { "type": "string", "description": "Optional storage or handling notes." },
+        "supplier": { "type": "string", "description": "Supplier name." },
+        "supplierPartNumber": { "type": "string", "description": "Supplier SKU or order number." },
+        "manufacturer": { "type": "string", "description": "Manufacturer name." },
+        "qty": { "type": "number", "description": "Quantity on hand." },
+        "drawer": { "type": "string", "description": "Drawer identifier (A1-J6) or empty string." },
+        "slot": { "type": "number", "description": "Starting place inside drawer (1-4)." },
+        "span": { "type": "number", "description": "Number of consecutive places occupied (1-4)." },
+        "name": { "type": "string", "description": "Display name alias for cross-app compatibility." },
+        "sku": { "type": "string", "description": "SKU alias for cross-app compatibility." },
+        "category": { "type": "string", "description": "Category alias for cross-app compatibility." },
+        "quantity": { "type": "number", "description": "Quantity alias for cross-app compatibility." },
+        "unitCost": { "type": "number", "description": "Unit cost in EGP." },
+        "reorderLevel": { "type": "number", "description": "Low-stock alert threshold." },
+        "createdAt": { "type": "string", "description": "ISO timestamp of creation." },
+        "updatedAt": { "type": "string", "description": "ISO timestamp of last update." }
+      },
+      "required": ["name", "qty", "quantity"]
+    },
+    "InventoryTransaction": {
+      "title": "InventoryTransaction",
+      "description": "Audit record for stock movements, supplier receipts, board builds, and undo operations.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["BUILD", "ISSUE", "BILL", "IMPORT", "ADJUST", "UNDO", "BOX_CREATE", "BOX_DELETE", "BOX_ADD", "BOX_ISSUE", "BOX_REMOVE"] },
+        "label": { "type": "string" },
+        "performedBy": { "type": "string" },
+        "performedByName": { "type": "string" },
+        "date": { "type": "string" }
+      },
+      "required": ["type", "date"]
+    },
+    "InventoryBox": {
+      "title": "InventoryBox",
+      "description": "A storage box that holds multiple electronic components and can optionally sit in a drawer place.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120, "description": "Display name of the storage box." },
+        "code": { "type": "string", "maxLength": 40, "description": "Optional box label or code." },
+        "description": { "type": "string", "maxLength": 400, "description": "Optional notes or contents summary." },
+        "drawer": { "type": "string", "maxLength": 10, "description": "Optional drawer identifier (A1-J6) or empty string." },
+        "slot": { "type": ["number", "null"], "description": "Optional starting place inside drawer (1-4)." },
+        "span": { "type": "number", "description": "Number of places spanned (1-4)." },
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "description": "Components stored inside this box.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "type": { "type": "string" },
+              "value": { "type": "string" },
+              "footprint": { "type": "string" },
+              "mpn": { "type": "string" },
+              "qty": { "type": "number" },
+              "notes": { "type": "string" }
+            }
+          }
+        },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "items"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Stores user profiles and roles."
+    },
+    "products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Stores products."
+    },
+    "phases/{phaseId}": {
+      "schema": { "$ref": "#/entities/Phase" },
+      "description": "Stores product phases."
+    },
+    "tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Stores tasks."
+    },
+    "tasks/{taskId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Stores comments for a specific task."
+    },
+    "dailyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/DailyReport" },
+      "description": "Stores daily reports."
+    },
+    "files/{fileId}": {
+      "schema": { "$ref": "#/entities/File" },
+      "description": "Stores all uploaded file attachments."
+    },
+    "messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Stores global chat messages."
+    },
+    "activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Stores activity logs for team actions tracking."
+    },
+    "productPhaseReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ProductPhaseReport" },
+      "description": "Stores product phase/stage reports submitted by R&D team members."
+    },
+    "gtm_technicians/{techId}": {
+      "schema": { "$ref": "#/entities/GtmTechnician" },
+      "description": "Stores GTM technician pipe tracker."
+    },
+    "gtm_villas/{villaId}": {
+      "schema": { "$ref": "#/entities/GtmVilla" },
+      "description": "Stores GTM B2C villa contracts ledger."
+    },
+    "gtm_pilots/{pilotId}": {
+      "schema": { "$ref": "#/entities/GtmPilot" },
+      "description": "Stores B2B enterprise pilot contracts registry."
+    },
+    "gtm_campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/GtmCampaign" },
+      "description": "Stores in-app appended marketing and sales campaigns."
+    },
+    "gtm_phases_state/{phaseId}": {
+      "schema": { "$ref": "#/entities/GtmPhaseState" },
+      "description": "Stores high level statuses of Egypt entry timeline phases."
+    },
+    "gtm_budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/GtmBudget" },
+      "description": "Stores monthly budget allocations and actual expenditures."
+    },
+    "knowledge_base/{docId}": {
+      "schema": { "$ref": "#/entities/KnowledgeDocument" },
+      "description": "Stores indexed vector documents, product manuals, and technical specs for AI RAG retrieval."
+    },
+    "reporting/{docId}": {
+      "schema": { "$ref": "#/entities/ReportingSummary" },
+      "description": "Stores live consolidated reporting summaries for external AI assistants and monitoring dashboards."
+    },
+    "reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "Stores 9 PM scheduled reminders and broadcasts."
+    },
+    "notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Stores in-app notifications and reminder alerts for team members."
+    },
+    "inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Stores Lab Stock component lots, drawer placements, and costing metadata."
+    },
+    "inventoryTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/InventoryTransaction" },
+      "description": "Stores audit logs for board builds, stock issues, bills, and imports."
+    },
+    "inventoryBoxes/{boxId}": {
+      "schema": { "$ref": "#/entities/InventoryBox" },
+      "description": "Stores Lab Stock storage boxes containing multiple components."
+    }
+  }
+}

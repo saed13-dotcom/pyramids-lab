@@ -1,0 +1,2094 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Lab Stock — Component inventory</title>
+  <style>
+:root {
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #1e2035;
+  background: #f6f7fb;
+  font-synthesis: none;
+  --ink: #1e2035;
+  --muted: #64677f;
+  --border: #e6e7f0;
+  --purple: #6445d4;
+  --purple-dark: #5234bd;
+  --purple-light: #f0ebff;
+  --sidebar: #1c1b31;
+  --white: #fff;
+  --error: #a32e3e;
+  --sidebar-width: 238px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; font-size: 14px; }
+[hidden] { display: none !important; }
+a { color: inherit; text-decoration: none; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #9d88f1; outline-offset: 2px; }
+:where(h1, h2, h3, p) { margin: 0; }
+svg { width: 19px; height: 19px; flex: none; vertical-align: middle; }
+[data-icon] { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.skip-link { position: fixed; z-index: 20; top: 8px; left: 8px; padding: 10px; background: white; transform: translateY(-160%); }
+.skip-link:focus { transform: none; }
+.shell { min-height: 100vh; }
+.sidebar { position: fixed; inset: 0 auto 0 0; display: flex; flex-direction: column; width: var(--sidebar-width); color: #e5e2f0; background: var(--sidebar); z-index: 5; }
+.brand { display: flex; align-items: center; gap: 11px; margin: 25px 20px 44px; }
+.brand-mark { width: 41px; height: 41px; border-radius: 12px; color: white; background: linear-gradient(145deg, #9878fd, #6543d6); box-shadow: 0 3px 14px #110e2b77; }
+.brand-mark svg { width: 24px; height: 24px; stroke-width: 1.6; }
+.brand strong { display: block; color: #fff; font-size: 17px; letter-spacing: -.035em; line-height: 1.2; }
+.brand small { display: block; margin-top: 4px; color: #a9a5bf; font-size: 11px; }
+.nav { display: grid; gap: 25px; overflow-y: auto; padding: 0 14px 18px; }
+.nav-group { display: grid; gap: 4px; }
+.nav-group p { margin: 0 11px 6px; color: #aaa6c2; font-size: 10px; font-weight: 720; text-transform: uppercase; letter-spacing: .115em; }
+.nav-group a { position: relative; display: flex; align-items: center; gap: 11px; padding: 11px 11px; min-height: 43px; border-radius: 8px; color: #d7d3e7; font-size: 13px; font-weight: 560; }
+.nav-group a svg { width: 17px; height: 17px; color: #aaa5c4; }
+.nav-group a:hover { background: #302e49; color: white; }
+.nav-group a[aria-current="page"] { background: #373052; color: #f4efff; }
+.nav-group a[aria-current="page"]::before { position: absolute; width: 3px; height: 19px; left: 0; top: 12px; border-radius: 0 4px 4px 0; background: #ac91ff; content: ""; }
+.nav-group a[aria-current="page"] svg { color: #baa3ff; }
+.sidebar-footer { margin: auto 19px 0; padding: 19px 4px 24px; display: flex; align-items: center; gap: 8px; border-top: 1px solid #39354f; font-size: 11px; color: #b9b5ce; }
+.storage-dot { width: 7px; height: 7px; border-radius: 50%; background: #67d6aa; box-shadow: 0 0 0 3px #67d6aa21; }
+body.storage-error .storage-dot { background: #f194a0; }
+.workspace { margin-left: var(--sidebar-width); }
+.topbar { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px clamp(18px, 3vw, 42px); border-bottom: 1px solid var(--border); background: white; }
+.breadcrumb, .topbar-actions { display: flex; align-items: center; gap: 10px; }
+.breadcrumb { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.breadcrumb strong { color: var(--ink); font-weight: 670; }
+.crumb-separator svg { width: 13px; height: 13px; color: #8b8da4; }
+.button { border: 1px solid var(--border); background: white; color: var(--ink); border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 39px; padding: 8px 13px; font-size: 13px; font-weight: 660; white-space: nowrap; transition: background .14s, border-color .14s; }
+.button svg { width: 16px; height: 16px; }
+.button:hover { background: #f7f6fc; border-color: #d8d4eb; }
+.button:disabled { color: #86879c; background: #f5f5f9; border-color: #eaeaf2; }
+.button-quiet { border-color: transparent; }
+.button-quiet:disabled { color: #87899d; background: transparent; border-color: transparent; }
+.button-export { color: #4d3e82; background: #faf8ff; border-color: #e9e1fb; }
+.button-export:hover { color: #4d3e82; background: #f0eaff; border-color: #d9cbff; }
+.button-primary { color: white; border-color: var(--purple); background: var(--purple); box-shadow: 0 2px 4px #4c31a821; }
+.button-primary:hover { color: white; background: var(--purple-dark); border-color: var(--purple-dark); }
+.button-primary:disabled { box-shadow: none; }
+.button-delete { color: var(--error); }
+.button-delete:hover { border-color: #edbdc6; background: #fff3f5; }
+.button-danger { color: white; border-color: #ad3045; background: #ad3045; }
+.button-danger:hover { color: white; border-color: #8d2436; background: #8d2436; }
+.button-small { min-height: 31px; padding: 5px 9px; font-size: 12px; }
+.icon-button { width: 38px; padding: 0; }
+.menu-button, .menu-scrim { display: none; }
+main { max-width: 1530px; min-height: calc(100vh - 68px); margin-inline: auto; padding: 30px clamp(18px, 3vw, 42px) 44px; }
+main:focus { outline: none; }
+.page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 22px; margin: 3px 0 24px; }
+.page-heading h1 { color: var(--ink); font-size: clamp(27px, 3vw, 36px); font-weight: 760; line-height: 1.12; letter-spacing: -.053em; }
+.page-heading p { margin-top: 8px; color: var(--muted); line-height: 1.5; }
+.heading-actions { display: flex; gap: 8px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 19px; }
+.stat { display: flex; align-items: center; gap: 12px; background: white; border: 1px solid var(--border); border-radius: 13px; padding: 14px; min-height: 81px; box-shadow: 0 1px 3px #23224405; }
+.stat-icon, .section-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 39px; height: 39px; border-radius: 10px; }
+.tone-violet { color: #6b49d1; background: #f0ebff; }
+.tone-blue { color: #3378bd; background: #eaf4ff; }
+.tone-green { color: #258665; background: #e8f7f0; }
+.tone-amber { color: #9d631e; background: #fff4df; }
+.stat-label { font-size: 11px; font-weight: 650; line-height: 1.3; color: var(--muted); }
+.stat-number { display: block; margin-top: 3px; font-size: 23px; font-weight: 740; letter-spacing: -.045em; line-height: 1; font-variant-numeric: tabular-nums; }
+.stat-total { margin-left: 4px; color: #767993; font-size: 12px; font-weight: 550; letter-spacing: 0; white-space: nowrap; }
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.77fr) minmax(260px, 1fr); gap: 16px; margin-bottom: 18px; }
+.card { min-width: 0; border: 1px solid var(--border); border-radius: 14px; background: white; box-shadow: 0 2px 5px #24224606; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 17px 18px 13px; }
+.card-head h2, .form-card h2, .inventory-head h2 { display: block; color: var(--ink); font-size: 16px; font-weight: 730; line-height: 1.25; letter-spacing: -.025em; }
+.card-head p, .drawer-intro p, .form-card > p, .muted { color: var(--muted); line-height: 1.45; }
+.card-head p, .drawer-intro p { margin-top: 4px; font-size: 12px; }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; }
+.legend i { width: 8px; height: 8px; border: 1px solid #d7d8e6; border-radius: 2px; background: #eeeef6; }
+.legend .occupied-key { border-color: #8667e5; background: #8667e5; }
+.legend .selected-key { border-color: #8667e5; background: #f0eaff; }
+.legend .depleted-key { border-color: #d03b52; background: #d03b52; }
+.map { display: grid; grid-template-columns: 16px repeat(6, minmax(0, 1fr)); gap: 5px 6px; padding: 0 18px 17px; align-items: center; }
+.axis { display: grid; place-items: center; color: #777a92; font-size: 10px; font-weight: 680; min-height: 15px; }
+.drawer-cell { height: 33px; min-width: 0; padding: 0 7px; display: flex; align-items: center; justify-content: space-between; gap: 3px; border: 1px solid #eaebf3; border-radius: 6px; background: #f8f8fc; color: #555873; font-size: 11px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.drawer-cell:hover { background: #f2edff; border-color: #d5c7ff; color: #543ab1; }
+.drawer-cell[aria-pressed="true"] { border-color: #a18aeb; background: #eee8ff; color: #593cbb; box-shadow: 0 0 0 1px #e7ddff; }
+.slot-dots { display: grid; grid-template-columns: repeat(2, 5px); gap: 2px; flex: none; }
+.slot-dots i { width: 5px; height: 5px; background: #e4e4ef; border-radius: 1px; }
+.drawer-cell[aria-pressed="true"] .slot-dots i { background: #d9cdf5; }
+.slot-dots i.occupied, .drawer-cell[aria-pressed="true"] .slot-dots i.occupied { background: #896be4; }
+.slot-dots i.depleted, .drawer-cell[aria-pressed="true"] .slot-dots i.depleted { background: #d03b52; }
+.drawer-card { padding: 18px; }
+.drawer-intro { display: flex; align-items: center; gap: 11px; }
+.drawer-intro h2 { font-size: 17px; letter-spacing: -.025em; }
+.drawer-intro p { margin-top: 3px; }
+.drawer-status { font-size: 11px; margin: 14px 0 8px; color: #60637b; font-weight: 650; }
+.drawer-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.drawer-slot { min-width: 0; min-height: 65px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 9px 10px; border: 1px dashed #dcddeb; background: #fafafe; border-radius: 8px; color: #74778f; text-align: left; }
+.drawer-slot:hover { background: #f6f2ff; border-color: #bba9f0; }
+.drawer-slot.is-occupied { border: 1px solid #e1d6fc; background: #f8f4ff; color: #5d45a6; }
+.drawer-slot.is-depleted { border: 1px solid #e5a0ad; background: #ffe3e8; color: #852435; }
+.drawer-slot.is-depleted:hover { background: #ffd4dc; }
+.slot-label { font-size: 10px; font-weight: 650; }
+.slot-contents { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 680; }
+.drawer-card .drawer-action { width: 100%; margin-top: 14px; }
+.drawer-lots { display: grid; gap: 8px; margin-top: 12px; }
+.drawer-lot { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 0 0; border-top: 1px solid var(--border); font-size: 12px; }
+.drawer-lot > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.drawer-lot .muted { font-size: 11px; }
+.inventory-head { padding: 15px 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.inventory-head .muted { font-size: 12px; margin-top: 3px; }
+.searchbox { display: flex; align-items: center; gap: 7px; min-width: 0; width: min(100%, 285px); padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: #fcfcff; }
+.searchbox:focus-within { outline: 2px solid #aa96f4; outline-offset: 1px; }
+.searchbox svg { width: 15px; height: 15px; color: #777a93; }
+.searchbox input { flex: 1; min-width: 0; width: 100%; height: 35px; padding: 0; border: 0; outline: none !important; background: transparent; font-size: 12px; color: var(--ink); }
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
+th { padding: 10px 13px; border-top: 1px solid #edecf5; border-bottom: 1px solid #edecf5; color: #5d6079; background: #f8f8fc; font-weight: 700; white-space: nowrap; }
+td { padding: 10px 13px; border-bottom: 1px solid #eeeef5; color: #42455f; vertical-align: middle; overflow-wrap: anywhere; }
+tr:last-child td { border-bottom: 0; }
+td:first-child, th:first-child { padding-left: 18px; }
+td:last-child, th:last-child { padding-right: 18px; }
+td small { color: var(--muted); font-size: 11px; }
+.cell-primary { display: block; font-weight: 700; color: var(--ink); }
+.numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.location { display: inline-flex; align-items: center; border-radius: 5px; padding: 3px 7px; color: #5a40aa; background: #f1ecff; white-space: nowrap; font-size: 11px; font-weight: 650; }
+.location.is-unassigned { background: #f3f3f8; color: var(--muted); }
+.empty-state { text-align: center; padding: 27px 16px 29px; }
+.empty-state .section-icon { margin-bottom: 9px; }
+.empty-state h3 { font-size: 14px; }
+.empty-state p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+.empty-state .button { margin-top: 13px; }
+.form-layout { max-width: 950px; display: grid; gap: 15px; }
+.form-card { padding: 18px; }
+.form-card > p { margin: 6px 0 14px; font-size: 13px; }
+.form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.field { display: flex; flex-direction: column; align-items: stretch; gap: 6px; color: #353851; font-size: 12px; font-weight: 670; }
+.field input, .field select, .field textarea { width: 100%; min-width: 0; border: 1px solid #dddfea; border-radius: 7px; background: white; color: var(--ink); padding: 8px 10px; min-height: 39px; font-weight: 450; }
+.field input:disabled, .field select:disabled { background: #f6f6fb; }
+.field input::placeholder, .field textarea::placeholder { color: #777a91; }
+.field textarea { resize: vertical; }
+.field small { font-size: 11px; color: var(--muted); font-weight: 450; }
+.location-help { margin: 10px 0 0 !important; }
+.full-width { grid-column: 1 / -1; }
+.form-action-bar { display: flex; align-items: center; justify-content: flex-end; gap: 9px; flex-wrap: wrap; }
+.form-message { color: var(--error); font-size: 13px; margin-right: auto; }
+.form-optional { margin-top: 16px; color: #4c4e68; }
+.form-optional summary { width: max-content; cursor: pointer; margin-bottom: 10px; font-size: 12px; font-weight: 650; }
+.upload-zone { position: relative; display: grid; justify-items: center; gap: 5px; text-align: center; color: var(--muted); background: #f9f8ff; border: 1px dashed #cfc1f8; border-radius: 11px; padding: 18px 14px; cursor: pointer; overflow: hidden; }
+.upload-zone:focus-within, .upload-zone:hover, .upload-zone.is-dragging { border-color: #9071de; background: #f4efff; }
+.upload-zone:focus-within { outline: 2px solid #a88ff0; outline-offset: 2px; }
+.upload-zone input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.upload-zone strong { margin-top: 3px; color: #5238a7; font-size: 14px; overflow-wrap: anywhere; }
+.upload-zone small { font-size: 11px; }
+.upload-zone .section-icon { width: 34px; height: 34px; border-radius: 8px; }
+.file-settings { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 15px 20px; margin-top: 14px; }
+.file-settings .field { min-width: min(220px, 100%); }
+.check { display: flex; align-items: center; gap: 7px; padding: 8px 0; color: #34374f; font-size: 12px; font-weight: 600; }
+.check input { accent-color: var(--purple); width: 16px; height: 16px; }
+.preview-head { align-items: flex-start; }
+.preview-table { max-height: 420px; overflow-y: auto; }
+.preview-table th { position: sticky; top: 0; z-index: 1; }
+.alert { padding: 10px 12px; border-radius: 8px; border: 1px solid #e6defb; background: #f7f3ff; color: #4d3d7b; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.alert-error { border-color: #f0c9d0; background: #fff3f5; color: var(--error); }
+.alert-success { border-color: #bde9d5; background: #edf9f2; color: #286447; }
+.alert ul { padding-left: 18px; margin: 5px 0 0; }
+.alert:empty { display: none; }
+.preview-status { padding: 0 18px 12px; }
+.preview-status:empty { display: none; }
+.assembly-total { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--muted); text-align: right; }
+.assembly-total strong { color: var(--ink); }
+.assembly-error { display: block; color: var(--error); margin-top: 3px; }
+.notice-area { display: grid; gap: 10px; }
+.toast-stack { display: grid; gap: 8px; position: fixed; max-width: min(420px, calc(100vw - 28px)); bottom: 16px; right: 16px; z-index: 10; }
+.toast { display: flex; gap: 9px; align-items: center; padding: 11px 13px; background: #26243f; border: 1px solid #423d63; border-radius: 9px; color: white; box-shadow: 0 6px 20px #1a17363b; font-size: 13px; }
+.toast [data-icon] { color: #a1e6c7; }
+.toast.is-error [data-icon] { color: #ffb6c1; }
+.loading { padding: 30px; color: var(--muted); }
+dialog { border: 1px solid var(--border); border-radius: 14px; padding: 0; max-width: min(480px, calc(100vw - 28px)); width: 100%; color: var(--ink); box-shadow: 0 20px 90px #16123155; }
+dialog::backdrop { background: #17152b70; }
+.dialog-inner { padding: 19px; }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.dialog-head h2 { font-size: 20px; letter-spacing: -.035em; }
+.dialog-inner .muted { margin-bottom: 12px; font-size: 13px; }
+.dialog-inner .alert { margin-top: 10px; }
+.dialog-inner .form-action-bar { margin-top: 14px; }
+@media (min-width: 1300px) {
+  .stat { padding-inline: 17px; gap: 13px; }
+  .stat-icon { width: 43px; height: 43px; }
+  .drawer-cell { height: 34px; }
+}
+@media (max-width: 1160px) {
+  :root { --sidebar-width: 208px; }
+  .stat { gap: 8px; padding-inline: 10px; }
+  .stat-icon { width: 33px; height: 33px; }
+  .stat-number { font-size: 20px; }
+  .map .drawer-cell { padding-inline: 5px; }
+}
+@media (max-width: 1000px) {
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .drawer-slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .drawer-card .drawer-action { width: auto; }
+}
+@media (max-width: 800px) {
+  :root { --sidebar-width: 232px; }
+  .workspace { margin-left: 0; }
+  .sidebar { transform: translateX(-102%); visibility: hidden; transition: transform .18s ease, visibility .18s; }
+  body.menu-open .sidebar { transform: none; visibility: visible; }
+  .menu-scrim { display: block; position: fixed; inset: 0; z-index: 4; border: 0; background: #17152b70; }
+  .menu-button { display: inline-flex; margin-right: 1px; }
+  .topbar { min-height: 60px; }
+  main { padding-top: 23px; }
+}
+@media (max-width: 570px) {
+  .crumb-home, .crumb-separator { display: none; }
+  .topbar, .breadcrumb, .topbar-actions { gap: 5px; }
+  .topbar { padding-inline: 11px; }
+  .topbar .button { min-height: 35px; padding-inline: 8px; font-size: 11px; gap: 4px; }
+  .topbar .button svg { width: 14px; height: 14px; }
+  .topbar .menu-button { width: 34px; }
+  .breadcrumb { font-size: 11px; }
+  main { padding-inline: 12px; }
+  .page-heading { flex-direction: column; align-items: flex-start; }
+  .page-heading p { font-size: 13px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .stat { border-radius: 10px; min-height: 65px; }
+  .stat-label { font-size: 10px; }
+  .map { padding-inline: 10px; grid-template-columns: 10px repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .card-head, .inventory-head { padding-inline: 11px; }
+  .map-card .card-head { flex-wrap: wrap; }
+  .map .drawer-cell { justify-content: center; padding-inline: 2px; gap: 3px; }
+  .slot-dots { grid-template-columns: repeat(2, 4px); }
+  .slot-dots i { width: 4px; height: 4px; }
+  .drawer-slots { grid-template-columns: 1fr 1fr; }
+  .inventory-head { flex-direction: column; align-items: flex-start; }
+  .searchbox { width: 100%; }
+  .form-card { padding: 13px; }
+  .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+.storage-banner { margin-bottom: 12px; }
+.upload-error { margin-top: 12px; }
+.pick-location { display: flex; align-items: center; gap: 5px; padding: 2px 0; }
+
+</style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+      <a class="brand" href="#overview" aria-label="Lab Stock overview">
+        <span class="brand-mark" data-icon="chip"></span>
+        <span><strong>Lab Stock</strong><small>Component manager</small></span>
+      </a>
+      <nav class="nav" aria-label="Main navigation">
+        <div class="nav-group">
+          <p>Workspace</p>
+          <a href="#overview" data-page="overview"><span data-icon="layout"></span>Overview</a>
+        </div>
+        <div class="nav-group">
+          <p>Inventory tools</p>
+          <a href="#bill" data-page="bill"><span data-icon="receipt"></span>Add bill</a>
+          <a href="#component" data-page="component"><span data-icon="plusbox"></span>Add component</a>
+          <a href="#find" data-page="find"><span data-icon="search"></span>Find &amp; use</a>
+          <a href="#assembly" data-page="assembly"><span data-icon="layers"></span>Assemble boards</a>
+        </div>
+        <div class="nav-group">
+          <p>Workbook</p>
+          <a href="#import" data-page="import"><span data-icon="upload"></span>Import inventory</a>
+          <a class="offline-link" href="./" download="Lab Stock.html"><span data-icon="download"></span>Download offline app</a>
+        </div>
+      </nav>
+      <div class="sidebar-footer"><span class="storage-dot"></span><span>Stored on this device</span></div>
+    </aside>
+    <button class="menu-scrim" type="button" aria-label="Close menu" hidden></button>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb">
+          <button class="button icon-button menu-button" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar" data-icon="menu"></button>
+          <span class="crumb-home">Workspace</span><span class="crumb-separator" data-icon="chevron-right"></span><strong id="page-crumb">Overview</strong>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="button button-quiet" id="undo-button" disabled><span data-icon="undo"></span>Undo</button>
+          <button type="button" class="button button-export" id="export-button" disabled><span data-icon="download"></span>Export Excel</button>
+        </div>
+      </header>
+      <main id="main" tabindex="-1"><div class="loading">Loading inventory…</div></main>
+    </div>
+  </div>
+  <div class="toast-stack" id="toast-stack" role="status" aria-live="polite"></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <script>
+(function () {
+  'use strict';
+
+  const drawerRows = 'ABCDEFGHIJ';
+  const drawerNames = Array.from(drawerRows).flatMap(letter =>
+    Array.from({ length: 6 }, (_, index) => `${letter}${index + 1}`));
+  const chipPackages = /^(?:[a-z]+_)?(01005|0201|0402|0603|0805|1008|1206|1210|1218|1806|1812|1825|2010|2220|2512)(?:_\d{4}metric)?(?:_pad[^_]+)?(?:_handsolder)?$/;
+  const typeNames = new Map([
+    ['r', 'resistor'], ['res', 'resistor'], ['resistors', 'resistor'],
+    ['c', 'capacitor'], ['cap', 'capacitor'], ['capacitors', 'capacitor'],
+    ['l', 'inductor'], ['inductors', 'inductor'], ['ics', 'ic'], ['integrated circuit', 'ic'],
+    ['connectors', 'connector'], ['diodes', 'diode'], ['transistors', 'transistor']
+  ]);
+
+  const baseHeaders = {
+    mpn: ['MPN', 'Manufacturer Part Number', 'Manufacturer Part No', 'Mfr Part Number', 'Mfr Part No', 'Manufacturer PN', 'MFG P/N', 'Part Number', 'Part No', 'P/N', 'Item Number', 'Part ID', 'Manufacturer Part', 'Component ID', 'Product Code', 'Part #', 'Mfr Part #'],
+    type: ['Type', 'Component Type', 'Part Type', 'Category', 'Device Type', 'Component Category'],
+    value: ['Value', 'Component Value', 'Part Value', 'Comment', 'Device Value', 'Component', 'Device'],
+    footprint: ['Footprint', 'PCB Footprint', 'Package', 'Package Type', 'Package or Footprint', 'Footprint or Package', 'PCB Package', 'Case', 'Case Size', 'Land Pattern'],
+    description: ['Description', 'Part Description', 'Component Description', 'Item Description', 'Product Description', 'Item Name', 'Product Name', 'Name', 'Part'],
+    notes: ['Notes', 'Note', 'Remarks', 'Remark', 'Comments'],
+    supplier: ['Supplier', 'Vendor', 'Distributor', 'Source'],
+    supplierPartNumber: ['Supplier Part Number', 'Vendor Part Number', 'Distributor Part Number', 'Supplier PN', 'Vendor PN', 'Supplier SKU', 'Vendor SKU', 'SKU', 'LCSC Part Number', 'LCSC Part', 'LCSC Part #', 'DigiKey Part Number', 'Mouser Part Number'],
+    manufacturer: ['Manufacturer', 'Mfr', 'MFG', 'Brand', 'Maker'],
+    drawer: ['Drawer', 'Drawer ID', 'Drawer Number', 'Drawer No', 'Cabinet Drawer', 'Bin', 'Bin Number'],
+    location: ['Location', 'Storage Location', 'Component Location', 'Stock Location', 'Drawer Location', 'Bin Location'],
+    place: ['Place', 'Drawer Place', 'Storage Place'],
+    drawerRow: ['Drawer Row', 'Cabinet Row', 'Row', 'Row Number'],
+    drawerColumn: ['Drawer Column', 'Cabinet Column', 'Column', 'Col', 'Column Number'],
+    slot: ['Slot', 'Slot Number', 'Slot Start', 'Start Slot', 'First Slot', 'Position', 'Starting Position', 'Drawer Position', 'Compartment', 'Compartment Number', 'Bin Position'],
+    span: ['Span', 'Slot Span', 'Slots Used', 'Slots', 'Slot Count', 'Number of Slots', 'Positions Used', 'Places Used', 'Compartment Count', 'Number of Places', 'Drawer Size'],
+    reference: ['Reference', 'References', 'Reference Designator', 'Reference Designators', 'Designator', 'Designators', 'Ref', 'Refs', 'RefDes', 'Ref Des', 'Ref Designator', 'Reference ID'],
+    dnp: ['DNP', 'DNF', 'DNI', 'Do Not Populate', 'Do Not Fit', 'Do Not Install', 'Population Status']
+  };
+  const quantityHeaders = {
+    inventory: ['QTY', 'Quantity', 'Stock Qty', 'Stock Quantity', 'On Hand', 'Qty on Hand', 'Available', 'Available Qty', 'Count', 'Stock', 'Balance', 'Qty (pcs)', 'Quantity (pcs)'],
+    bill: ['Received Qty', 'Qty Received', 'Received Quantity', 'Delivered Qty', 'Qty Delivered', 'Shipped Qty', 'Qty Shipped', 'QTY', 'Quantity', 'Count', 'Ordered Qty', 'Qty Ordered', 'Ordered Quantity', 'Order Qty', 'Order Quantity', 'Units', 'Qty (pcs)', 'Quantity (pcs)'],
+    bom: ['Qty per Board', 'Quantity per Board', 'Per Board', 'Qty/Board', 'Qty/PCB', 'Board Qty', 'QTY', 'Quantity', 'Count', 'Qty Required', 'Required Qty', 'Qty (pcs)', 'Quantity (pcs)']
+  };
+  const stockFields = ['mpn', 'type', 'value', 'footprint', 'description', 'notes', 'supplier', 'supplierPartNumber', 'manufacturer'];
+
+  function clean(value) {
+    return String(value ?? '').trim();
+  }
+
+  function fold(value) {
+    return clean(value).normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  function typeKey(value) {
+    const key = fold(value);
+    return typeNames.get(key) ?? key;
+  }
+
+  function valueKey(value) {
+    return clean(value).normalize('NFKC').replace(/\s+/g, '').replace(/[µμ]/g, 'u')
+      .replace(/[^mM]/gu, letter => letter.toLowerCase());
+  }
+
+  function footprintKey(value) {
+    const key = fold(value).split(':').pop().replace(/\s/g, '');
+    const pkg = key.match(chipPackages);
+    return pkg?.[1] ?? key;
+  }
+
+  function partDetails(row) {
+    return Object.fromEntries(stockFields.map(field => [field, clean(row[field])]));
+  }
+
+  function specification(part) {
+    return [typeKey(part.type), valueKey(part.value), footprintKey(part.footprint)];
+  }
+
+  function hasStockIdentity(part) {
+    return Boolean(part.mpn || part.supplierPartNumber || part.value || part.description || (part.type && part.footprint));
+  }
+
+  function hasBomIdentity(part) {
+    return Boolean(part.mpn || part.supplierPartNumber || (part.value && part.footprint));
+  }
+
+  function quantity(value, label, minimum = 1) {
+    let number = value;
+    if (typeof value === 'string') {
+      const trimmed = clean(value);
+      if (/^\d+(?:\.0+)?$/.test(trimmed) || /^\d{1,3}(?:,\d{3})+(?:\.0+)?$/.test(trimmed)) {
+        number = Number(trimmed.replace(/,/g, ''));
+      }
+    }
+    if (!Number.isSafeInteger(number) || number < minimum) {
+      const expectation = minimum === 0 ? 'a whole number of zero or more' : 'a whole number greater than zero';
+      throw new Error(`${label} must be ${expectation}.`);
+    }
+    return number;
+  }
+
+  function totalQuantity(first, second) {
+    const total = first + second;
+    if (!Number.isSafeInteger(total)) throw new Error('The total quantity is too large.');
+    return total;
+  }
+
+  function parseDrawer(value) {
+    const key = clean(value).replace(/^drawer\s*#?\s*/i, '').toUpperCase().replace(/^([A-J])\s*-?\s*(\d+)$/, '$1$2');
+    if (drawerNames.includes(key)) return key;
+    if (/^\d+$/.test(key) && drawerNames[Number(key) - 1]) return drawerNames[Number(key) - 1];
+    throw new Error(`Invalid drawer “${clean(value)}”. Use A1–J6.`);
+  }
+
+  function parseSlots(value) {
+    const key = clean(value).replace(/[–—]/g, '-').replace(/^(?:slots?|positions?|places?|p|s)\s*#?\s*/i, '');
+    const range = key.match(/^([1-4])\s*-\s*([1-4])$/);
+    const list = /^[1-4](?:\s*[,;+&/]\s*[1-4])*$/.test(key)
+      ? key.split(/\s*[,;+&/]\s*/).map(Number)
+      : null;
+    if (list && list.every((slot, index) => slot === list[0] + index)) {
+      return { slot: list[0], span: list.length, explicitSpan: list.length > 1 };
+    }
+    if (range && Number(range[2]) >= Number(range[1])) {
+      return { slot: Number(range[1]), span: Number(range[2]) - Number(range[1]) + 1, explicitSpan: true };
+    }
+    throw new Error(`Invalid slot “${clean(value)}”. Use 1–4 or a consecutive range such as 1–2.`);
+  }
+
+  function parseCombinedLocation(value) {
+    const text = clean(value).replace(/^drawer\s*#?\s*/i, '');
+    const match = text.match(/^([a-z]\s*-?\s*\d+|\d+)(.*)$/i);
+    if (!match) throw new Error(`Invalid location “${clean(value)}”. Use a drawer such as A1 or a location such as A1 / 2.`);
+    const drawer = parseDrawer(match[1]);
+    const suffix = match[2].replace(/^[\s·:/#.–—-]+/, '');
+    return suffix ? { drawer, ...parseSlots(suffix) } : { drawer, slot: null, span: 1, explicitSpan: false };
+  }
+
+  function locationDetails(row) {
+    const locations = [];
+    if (clean(row.drawer)) locations.push(parseCombinedLocation(row.drawer));
+    if (clean(row.location) && !/^(?:unassigned|unallocated|no location)$/i.test(clean(row.location))) {
+      locations.push(parseCombinedLocation(row.location));
+    }
+    if (clean(row.drawerRow) || clean(row.drawerColumn)) {
+      const text = clean(row.drawerRow).toUpperCase();
+      const letter = /^\d+$/.test(text) ? drawerRows[Number(text) - 1] : text;
+      if (!letter || !/^[A-J]$/.test(letter)) throw new Error('Drawer row must be A–J or 1–10.');
+      const column = quantity(row.drawerColumn, 'Drawer column');
+      if (column > 6) throw new Error('Drawer column must be 1–6.');
+      locations.push({ drawer: `${letter}${column}` });
+    }
+    const place = clean(row.place);
+    if (place) {
+      const inDrawer = locations.some(location => location.drawer);
+      const includesDrawer = /^(?:drawer\s+|[a-j]\s*-?\s*\d)/i.test(place);
+      locations.push(inDrawer && !includesDrawer ? parseSlots(place) : parseCombinedLocation(place));
+    }
+    if (clean(row.slot)) locations.push(parseSlots(row.slot));
+
+    const drawers = new Set(locations.map(location => location.drawer).filter(Boolean));
+    const slots = new Set(locations.map(location => location.slot).filter(Boolean));
+    const spans = new Set(locations.filter(location => location.explicitSpan).map(location => location.span));
+    if (clean(row.span)) spans.add(quantity(row.span, 'Slots used'));
+    if (drawers.size > 1 || slots.size > 1 || spans.size > 1) throw new Error('The location columns disagree.');
+    const drawer = [...drawers][0] ?? '';
+    const slot = [...slots][0] ?? null;
+    const span = [...spans][0] ?? 1;
+    if (slot && !drawer) throw new Error('A slot needs a drawer.');
+    if (span > 4 || (slot && slot + span - 1 > 4)) throw new Error('The component must fit in slots 1–4 of a single drawer.');
+    return { drawer, slot, span, spanSpecified: spans.size > 0 };
+  }
+
+  function formatLocation(lot) {
+    if (!lot?.drawer) return 'Unassigned';
+    if (!lot.slot) return lot.drawer;
+    if (lot.span > 1) return `${lot.drawer} · Places ${lot.slot}–${lot.slot + lot.span - 1}`;
+    return `${lot.drawer} · Place ${lot.slot}`;
+  }
+
+  function occupancy(stock, excludedId) {
+    const drawers = Object.fromEntries(drawerNames.map(drawer => [drawer, Array(4).fill(null)]));
+    for (const lot of stock) {
+      if (lot.id === excludedId || !lot.slot || !drawers[lot.drawer]) continue;
+      for (let index = lot.slot - 1; index < lot.slot - 1 + lot.span && index < 4; index++) {
+        drawers[lot.drawer][index] = lot;
+      }
+    }
+    return drawers;
+  }
+
+  function openLocation(drawers, span, drawer) {
+    for (const name of drawer ? [drawer] : drawerNames) {
+      for (let index = 0; index <= 4 - span; index++) {
+        if (drawers[name].slice(index, index + span).every(slot => slot === null)) {
+          return { drawer: name, slot: index + 1, span };
+        }
+      }
+    }
+    return null;
+  }
+
+  function findSpace(stock, span, drawer) {
+    const size = quantity(span, 'Slots used');
+    if (size > 4) throw new Error('A drawer has four slots.');
+    return openLocation(occupancy(stock), size, drawer ? parseDrawer(drawer) : '');
+  }
+
+  function requireOpenLocation(drawers, location) {
+    const { drawer, slot, span } = location;
+    if (drawer && !slot) {
+      const choice = openLocation(drawers, span, drawer);
+      if (!choice) throw new Error(`${drawer} has no space for ${span === 1 ? 'one slot' : `${span} consecutive slots`}.`);
+      return choice;
+    }
+    if (drawer && drawers[drawer].slice(slot - 1, slot - 1 + span).some(Boolean)) {
+      throw new Error(`${formatLocation(location)} is already occupied.`);
+    }
+    return location;
+  }
+
+  function exactSupplier(part, candidate) {
+    return fold(part.supplierPartNumber) === fold(candidate.supplierPartNumber) &&
+      (!part.supplier || !candidate.supplier || fold(part.supplier) === fold(candidate.supplier));
+  }
+
+  function equivalentReceipt(part, candidate) {
+    if (part.mpn) return fold(part.mpn) === fold(candidate.mpn);
+    if (part.supplierPartNumber) return exactSupplier(part, candidate);
+    const details = specification(part);
+    const candidateDetails = specification(candidate);
+    if (!details.every((item, index) => item === candidateDetails[index])) return false;
+    if (details[1] || (details[0] && details[2])) return true;
+    return Boolean(part.description && fold(part.description) === fold(candidate.description));
+  }
+
+  function distinctMpn(lots) {
+    return new Set(lots.map(lot => fold(lot.mpn)).filter(Boolean));
+  }
+
+  function nextId() {
+    return globalThis.crypto?.randomUUID?.() ?? `lot-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  function add(stock, rows, options = {}) {
+    const result = stock.map(lot => ({ ...lot }));
+    const drawers = occupancy(result);
+    for (const row of rows) {
+      try {
+        const part = partDetails(row);
+        if (!hasStockIdentity(part)) throw new Error('Enter a part number, value, or description for the component.');
+        const amount = quantity(row.qty, 'Quantity', row.allowZero || options.mode === 'inventory' ? 0 : 1);
+        const { spanSpecified, ...requested } = locationDetails(row);
+        const matchSpan = lot => !(row.spanSpecified ?? spanSpecified) || lot.span === requested.span;
+        let location = requested;
+        const candidates = result.filter(lot => equivalentReceipt(part, lot));
+        let existing;
+        if (location.drawer && location.slot) {
+          existing = candidates.find(lot => lot.drawer === location.drawer && lot.slot === location.slot && matchSpan(lot));
+        } else if (!row.keepSeparate && options.mode !== 'inventory') {
+          const compatible = candidates.filter(lot => matchSpan(lot) &&
+            (location.drawer ? lot.drawer === location.drawer : (row.autoPlace ? lot.drawer : !lot.drawer)));
+          if (part.mpn || part.supplierPartNumber || distinctMpn(compatible).size <= 1) existing = compatible[0];
+        }
+        if (existing) {
+          existing.qty = totalQuantity(existing.qty, amount);
+          for (const field of stockFields) existing[field] ||= part[field];
+          continue;
+        }
+        if (!location.drawer && row.autoPlace) {
+          location = openLocation(drawers, location.span, '');
+          if (!location) throw new Error('No drawer has enough consecutive free slots. Choose a smaller size or leave this component unassigned.');
+        }
+        location = requireOpenLocation(drawers, location);
+        const lot = { id: nextId(), ...part, qty: amount, ...location };
+        result.push(lot);
+        if (lot.drawer) drawers[lot.drawer].fill(lot, lot.slot - 1, lot.slot - 1 + lot.span);
+      } catch (error) {
+        if (row.sourceRow) throw new Error(`Row ${row.sourceRow}. ${error.message}`);
+        throw error;
+      }
+    }
+    return result;
+  }
+
+  function move(stock, lotId, destination) {
+    const lot = stock.find(item => item.id === lotId);
+    if (!lot) throw new Error('This component is no longer in inventory.');
+    const { drawer, slot, span } = locationDetails({ ...destination, span: destination.span ?? lot.span });
+    const next = requireOpenLocation(occupancy(stock, lotId), { drawer, slot, span });
+    return stock.map(item => item.id === lotId ? { ...item, ...next } : item);
+  }
+
+  function issue(stock, lotId, value) {
+    const lot = stock.find(item => item.id === lotId);
+    if (!lot) throw new Error('This component is no longer in inventory.');
+    const amount = quantity(value, 'Quantity to use');
+    if (amount > lot.qty) throw new Error(`This location has ${lot.qty} available.`);
+    return stock.map(item => item.id === lotId ? { ...item, qty: item.qty - amount } : item);
+  }
+
+  function bomCandidates(stock, row) {
+    if (row.mpn) return stock.filter(lot => fold(row.mpn) === fold(lot.mpn));
+    if (row.supplierPartNumber) return stock.filter(lot => exactSupplier(row, lot));
+    const [type, value, footprint] = specification(row);
+    const matches = stock.filter(lot => {
+      const [lotType, lotValue, lotFootprint] = specification(lot);
+      return value === lotValue && footprint === lotFootprint && (!type || type === lotType);
+    });
+    const matchedTypes = new Set(matches.map(lot => typeKey(lot.type)).filter(Boolean));
+    if (distinctMpn(matches).size > 1 || matchedTypes.size > 1) {
+      throw new Error('Multiple components match. Add a part number to this BOM line.');
+    }
+    return matches;
+  }
+
+  function specificity(row) {
+    if (clean(row.mpn)) return 3;
+    if (clean(row.supplierPartNumber)) return 2;
+    return clean(row.type) ? 1 : 0;
+  }
+
+  function planAssembly(stock, rows, boardCount) {
+    const boards = quantity(boardCount, 'Number of boards');
+    const remaining = new Map(stock.map(lot => [lot.id, lot.qty]));
+    const issues = new Map();
+    const plan = [];
+    const ordered = rows.map((row, index) => ({ row, index }))
+      .sort((first, second) => specificity(second.row) - specificity(first.row) || first.index - second.index);
+    for (const { row, index } of ordered) {
+      const line = {
+        ...partDetails(row), reference: clean(row.reference), sourceRow: row.sourceRow,
+        perBoard: row.perBoard ?? row.qty, required: 0, available: 0, allocations: [], error: ''
+      };
+      try {
+        if (!hasBomIdentity(line)) throw new Error('Enter a part number, or enter both the value and footprint.');
+        line.perBoard = quantity(line.perBoard, 'Quantity per board');
+        line.required = line.perBoard * boards;
+        if (!Number.isSafeInteger(line.required)) throw new Error('The total quantity needed is too large.');
+        const candidates = bomCandidates(stock, line);
+        if (!candidates.length) throw new Error('Component not found in inventory. Verify its part number or value and footprint.');
+        const assigned = candidates.filter(lot => lot.drawer && lot.slot)
+          .sort((first, second) => first.drawer.localeCompare(second.drawer) || first.slot - second.slot);
+        line.available = assigned.reduce((count, lot) => totalQuantity(count, remaining.get(lot.id)), 0);
+        if (line.available < line.required) {
+          const missing = line.required - line.available;
+          const unassigned = candidates.filter(lot => !(lot.drawer && lot.slot) && lot.qty > 0);
+          line.error = `${missing} more needed.${unassigned.length ? ' Some matching stock needs a drawer location.' : ''}`;
+        }
+        let outstanding = line.required;
+        for (const lot of assigned) {
+          if (!outstanding) break;
+          const available = remaining.get(lot.id);
+          const used = Math.min(available, outstanding);
+          if (!used) continue;
+          remaining.set(lot.id, available - used);
+          outstanding -= used;
+          issues.set(lot.id, totalQuantity(issues.get(lot.id) ?? 0, used));
+          line.allocations.push({ lotId: lot.id, drawer: lot.drawer, slot: lot.slot, span: lot.span, qty: used });
+        }
+      } catch (error) {
+        line.error = error.message;
+      }
+      plan[index] = line;
+    }
+    return {
+      rows: plan,
+      issues: [...issues].map(([lotId, qty]) => ({ lotId, qty })),
+      ready: Boolean(plan.length) && plan.every(line => !line.error)
+    };
+  }
+
+  function applyAssembly(stock, rows, boardCount) {
+    const plan = planAssembly(stock, rows, boardCount);
+    if (!plan.ready) throw new Error(plan.rows.length ? 'Resolve the BOM issues before using stock.' : 'Add at least one BOM line.');
+    const amounts = new Map(plan.issues.map(({ lotId, qty }) => [lotId, qty]));
+    return {
+      stock: stock.map(lot => amounts.has(lot.id) ? { ...lot, qty: lot.qty - amounts.get(lot.id) } : lot),
+      plan
+    };
+  }
+
+  function headerKey(value) {
+    return fold(value).replace(/[^a-z0-9]/g, '');
+  }
+
+  function mapHeaders(row, mode) {
+    const cells = row.map(headerKey);
+    const aliases = { ...baseHeaders, qty: quantityHeaders[mode] };
+    return Object.fromEntries(Object.entries(aliases).map(([field, names]) => {
+      const index = names.map(name => cells.indexOf(headerKey(name))).find(value => value !== -1);
+      return [field, index ?? -1];
+    }));
+  }
+
+  function locateHeader(rows, mode) {
+    let best = null;
+    for (let index = 0; index < Math.min(rows.length, 50); index++) {
+      const columns = mapHeaders(rows[index] ?? [], mode);
+      const identifiesPart = columns.mpn >= 0 || columns.supplierPartNumber >= 0 || columns.value >= 0 || columns.description >= 0;
+      const hasQuantity = columns.qty >= 0 || (mode === 'bom' && columns.reference >= 0);
+      if (!identifiesPart || !hasQuantity) continue;
+      const count = Object.values(columns).filter(column => column >= 0).length;
+      if (!best || count > best.count) best = { index, columns, count };
+    }
+    return best;
+  }
+
+  function referenceCount(references) {
+    const items = clean(references).replace(/[–—]/g, '-').replace(/\s*(?:-|\.\.)\s*/g, '-').split(/[\s,;]+/).filter(Boolean);
+    const seen = new Set();
+    for (const item of items) {
+      const label = item.toUpperCase();
+      const range = label.match(/^([A-Z][A-Z0-9_]*?)(\d+)-(?:([A-Z][A-Z0-9_]*?))?(\d+)$/);
+      if (range) {
+        const [, prefix, start, endPrefix, end] = range;
+        const first = Number(start);
+        const last = Number(end);
+        if ((endPrefix && prefix !== endPrefix) || !Number.isSafeInteger(first) ||
+          !Number.isSafeInteger(last) || last < first || last - first > 10000) return null;
+        const padded = start.startsWith('0') && start.length === end.length;
+        for (let index = first; index <= last; index++) {
+          seen.add(`${prefix}${padded ? String(index).padStart(start.length, '0') : index}`);
+        }
+      } else if (/^[A-Z][A-Z0-9_]*\d+[A-Z]?$/.test(label)) {
+        seen.add(label);
+      } else {
+        return null;
+      }
+    }
+    return seen.size || null;
+  }
+
+  function parseTable(rawRows, mode) {
+    if (!Object.hasOwn(quantityHeaders, mode)) throw new Error('Unknown spreadsheet type.');
+    const heading = locateHeader(rawRows, mode);
+    if (!heading) {
+      const requirement = mode === 'bom'
+        ? 'Use a header row with Part Number or Value and Footprint, plus Quantity or References.'
+        : 'Use a header row with Quantity and a component column such as Part Number, Value, or Description.';
+      return { rows: [], errors: [requirement], headerRow: null };
+    }
+    const rows = [];
+    const errors = [];
+    for (let index = heading.index + 1; index < rawRows.length; index++) {
+      const raw = rawRows[index] ?? [];
+      const record = Object.fromEntries(Object.entries(heading.columns)
+        .map(([key, column]) => [key, column >= 0 ? raw[column] : undefined]));
+      if (!Object.values(record).some(value => clean(value))) continue;
+      const sourceRow = index + 1;
+      const part = partDetails(record);
+      try {
+        if (mode === 'bom') {
+          if (/^(?:yes|y|true|x|1|dnp|dnf|dni|do not populate|do not fit|do not install|not fitted)$/i.test(clean(record.dnp))) continue;
+          if (!hasBomIdentity(part)) throw new Error('Enter a part number, or enter both the value and footprint.');
+          const reference = clean(record.reference);
+          const perBoard = quantity(clean(record.qty) ? record.qty : referenceCount(reference), 'Quantity per board');
+          rows.push({ ...part, reference, perBoard, sourceRow });
+        } else {
+          if (!hasStockIdentity(part)) throw new Error('Enter a part number, value, or description for the component.');
+          const location = locationDetails(record);
+          const importing = mode === 'inventory';
+          const qty = quantity(record.qty, 'Quantity', importing ? 0 : 1);
+          rows.push({ ...part, ...location, qty, sourceRow, allowZero: importing, keepSeparate: importing });
+        }
+      } catch (error) {
+        errors.push(`Row ${sourceRow}. ${error.message}`);
+      }
+    }
+    if (!rows.length && !errors.length) errors.push('No component rows were found.');
+    return { rows, errors, headerRow: heading.index + 1 };
+  }
+
+  function search(stock, query) {
+    const terms = fold(query).split(/\s+/).filter(Boolean);
+    return stock.filter(lot => {
+      const haystack = fold([...stockFields.map(field => lot[field]), formatLocation(lot)].join(' '));
+      return terms.every(term => haystack.includes(term));
+    });
+  }
+
+  globalThis.LabInventory = Object.freeze({
+    add, move, issue, planAssembly, applyAssembly, parseTable, findSpace,
+    locations: () => [...drawerNames], occupancy, formatLocation, search
+  });
+}());
+
+</script>
+  <script>
+const LabSheets = (() => {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const maxPartSize = 64 * 1024 * 1024;
+  const maxRows = 1048576;
+  const maxColumns = 16384;
+  const spreadsheetNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+  const workbookType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const xmlHeader = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
+    let value = index;
+    for (let bit = 0; bit < 8; bit++) {
+      value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    return value;
+  });
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function zipEntries(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let end = bytes.length - 22; end >= Math.max(0, bytes.length - 65557); end--) {
+      if (view.getUint32(end, true) !== 0x06054b50 || end + 22 + view.getUint16(end + 20, true) !== bytes.length) continue;
+
+      const count = view.getUint16(end + 10, true);
+      const directorySize = view.getUint32(end + 12, true);
+      let position = view.getUint32(end + 16, true);
+      const directoryEnd = position + directorySize;
+      if (view.getUint16(end + 4, true) || view.getUint16(end + 6, true) ||
+          count === 0xffff || directoryEnd > end) break;
+
+      const entries = new Map();
+      for (let index = 0; index < count; index++) {
+        if (position + 46 > directoryEnd || view.getUint32(position, true) !== 0x02014b50) {
+          throw new Error("The Excel file has a damaged directory.");
+        }
+        const nameLength = view.getUint16(position + 28, true);
+        const nameStart = position + 46;
+        const nameEnd = nameStart + nameLength;
+        const next = nameEnd + view.getUint16(position + 30, true) + view.getUint16(position + 32, true);
+        if (next > directoryEnd) throw new Error("The Excel file has a damaged directory.");
+
+        const name = decoder.decode(bytes.subarray(nameStart, nameEnd));
+        entries.set(name, {
+          flags: view.getUint16(position + 8, true),
+          method: view.getUint16(position + 10, true),
+          crc: view.getUint32(position + 16, true),
+          compressed: view.getUint32(position + 20, true),
+          size: view.getUint32(position + 24, true),
+          offset: view.getUint32(position + 42, true),
+        });
+        position = next;
+      }
+      return entries;
+    }
+    throw new Error("This file could not be read as an Excel workbook.");
+  }
+
+  async function inflate(bytes, size) {
+    let transform;
+    try {
+      transform = new DecompressionStream("deflate-raw");
+    } catch {
+      throw new Error("This browser cannot open compressed Excel files. Try a recent browser or save the sheet as CSV.");
+    }
+    const stream = new Blob([bytes]).stream().pipeThrough(transform);
+    const reader = stream.getReader();
+    const output = new Uint8Array(size);
+    let position = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (position + value.length > size) {
+        await reader.cancel();
+        throw new Error("The Excel file contains a damaged worksheet.");
+      }
+      output.set(value, position);
+      position += value.length;
+    }
+    if (position !== size) throw new Error("The Excel file contains a damaged worksheet.");
+    return output;
+  }
+
+  function decodeText(bytes) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+    return decoder.decode(bytes);
+  }
+
+  function loadZip(bytes) {
+    const entries = zipEntries(bytes);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return async (path) => {
+      const entry = entries.get(path);
+      if (!entry) return null;
+      if (entry.flags & 1) throw new Error("Unlock the Excel file before importing it.");
+      if (entry.size > maxPartSize) throw new Error("A worksheet exceeds the supported size of 64 MB.");
+      if (entry.offset + 30 > bytes.length || view.getUint32(entry.offset, true) !== 0x04034b50) {
+        throw new Error("The Excel file contains a damaged worksheet.");
+      }
+
+      const start = entry.offset + 30 + view.getUint16(entry.offset + 26, true) + view.getUint16(entry.offset + 28, true);
+      const end = start + entry.compressed;
+      if (end > bytes.length) throw new Error("The Excel file contains a damaged worksheet.");
+      let data = bytes.subarray(start, end);
+      if (entry.method === 8) data = await inflate(data, entry.size);
+      else if (entry.method !== 0) throw new Error("The Excel file uses an unsupported compression format.");
+      if (data.length !== entry.size || crc32(data) !== entry.crc) {
+        throw new Error("The Excel file contains a damaged worksheet.");
+      }
+      return decodeText(data);
+    };
+  }
+
+  function parseXML(source) {
+    const doc = new DOMParser().parseFromString(source, "application/xml");
+    if (doc.documentElement.localName === "parsererror") throw new Error("The Excel file contains invalid XML.");
+    return doc.documentElement;
+  }
+
+  function child(node, name) {
+    return Array.from(node.children).find((element) => element.localName === name);
+  }
+
+  function resolvePart(part, target) {
+    const base = target.startsWith("/") ? [] : part.split("/").slice(0, -1);
+    for (const segment of target.split("/")) {
+      if (segment === "..") base.pop();
+      else if (segment && segment !== ".") base.push(decodeURIComponent(segment));
+    }
+    return base.join("/");
+  }
+
+  async function relationships(part, readPart) {
+    const path = part.split("/");
+    const file = path.pop();
+    const relationPath = [...path, "_rels", file + ".rels"].join("/");
+    const source = await readPart(relationPath);
+    if (!source) return [];
+
+    return Array.from(parseXML(source).children)
+      .filter((node) => node.localName === "Relationship" && node.getAttribute("TargetMode") !== "External")
+      .map((node) => ({
+        id: node.getAttribute("Id"),
+        type: node.getAttribute("Type"),
+        target: resolvePart(part, node.getAttribute("Target")),
+      }));
+  }
+
+  async function associatedPart(relations, type, readPart) {
+    const relation = relations.find((item) => item.type?.endsWith("/" + type));
+    const source = relation && await readPart(relation.target);
+    return source ? parseXML(source) : null;
+  }
+
+  function decodeCellText(value) {
+    return value.replace(/_x([0-9a-f]{4})_/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
+  }
+
+  function cellText(container) {
+    return decodeCellText(Array.from(container.children)
+      .map((element) => {
+        if (element.localName === "t") return element.textContent;
+        if (element.localName === "r") return child(element, "t")?.textContent ?? "";
+        return "";
+      }).join(""));
+  }
+
+  function zeroPadding(styles) {
+    const formats = new Map(Array.from(child(styles, "numFmts")?.children ?? [], (format) => [
+      format.getAttribute("numFmtId"),
+      format.getAttribute("formatCode"),
+    ]));
+    return Array.from(child(styles, "cellXfs")?.children ?? [], (style) => {
+      const format = formats.get(style.getAttribute("numFmtId"))?.split(";")[0];
+      return /^0{2,32}$/.test(format ?? "") ? format.length : 0;
+    });
+  }
+
+  function columnIndex(reference) {
+    const letters = /^[A-Z]+/.exec(reference)?.[0] ?? "";
+    let index = 0;
+    for (const letter of letters) index = index * 26 + letter.charCodeAt(0) - 64;
+    return index - 1;
+  }
+
+  function readCell(cell, strings, padding) {
+    const type = cell.getAttribute("t");
+    if (type === "inlineStr") {
+      const value = child(cell, "is");
+      return value ? cellText(value) : "";
+    }
+    const raw = child(cell, "v")?.textContent;
+    if (raw == null || raw === "") return "";
+    if (type === "s") return strings[Number(raw)] ?? "";
+    if (type === "b") return raw === "1";
+    if (type && type !== "n") return decodeCellText(raw);
+
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric) || /^0\d+$/.test(raw)) return raw;
+    const digits = padding[Number(cell.getAttribute("s"))] ?? 0;
+    if (Number.isSafeInteger(numeric) && numeric >= 0 && String(numeric).length < digits) {
+      return String(numeric).padStart(digits, "0");
+    }
+    return numeric;
+  }
+
+  function sheetRows(sheet, strings, padding) {
+    const rows = [];
+    let rowPosition = 0;
+    for (const row of child(sheet, "sheetData")?.children ?? []) {
+      if (row.localName !== "row") continue;
+      rowPosition = Number(row.getAttribute("r")) || rowPosition + 1;
+      if (!Number.isInteger(rowPosition) || rowPosition < 1 || rowPosition > maxRows) continue;
+
+      const values = [];
+      let column = -1;
+      for (const cell of row.children) {
+        if (cell.localName !== "c") continue;
+        const reference = cell.getAttribute("r");
+        column = reference ? columnIndex(reference) : column + 1;
+        if (column < 0 || column >= maxColumns) continue;
+        const value = readCell(cell, strings, padding);
+        if (value === "") continue;
+        while (values.length < column) values.push("");
+        values[column] = value;
+      }
+      if (values.length) {
+        while (rows.length < rowPosition) rows.push([]);
+        rows[rowPosition - 1] = values;
+      }
+    }
+    return rows;
+  }
+
+  async function readWorkbook(bytes) {
+    const readPart = loadZip(bytes);
+    const rootRelations = await relationships("", readPart);
+    const workbookPath = rootRelations.find((item) => item.type?.endsWith("/officeDocument"))?.target ?? "xl/workbook.xml";
+    const source = await readPart(workbookPath);
+    if (!source) throw new Error("No workbook was found in the Excel file.");
+
+    const workbook = parseXML(source);
+    const relations = await relationships(workbookPath, readPart);
+    const sharedStrings = await associatedPart(relations, "sharedStrings", readPart);
+    const strings = sharedStrings ? Array.from(sharedStrings.children, cellText) : [];
+    const styles = await associatedPart(relations, "styles", readPart);
+    const padding = styles ? zeroPadding(styles) : [];
+    const sheets = [];
+    for (const sheet of child(workbook, "sheets")?.children ?? []) {
+      const id = Array.from(sheet.attributes).find((attribute) => attribute.localName === "id")?.value;
+      const relation = relations.find((item) => item.id === id && item.type?.endsWith("/worksheet"));
+      if (!relation) continue;
+      const sheetSource = await readPart(relation.target);
+      if (!sheetSource) throw new Error("A worksheet listed in the Excel file could not be found.");
+      sheets.push({ name: sheet.getAttribute("name"), rows: sheetRows(parseXML(sheetSource), strings, padding) });
+    }
+    if (!sheets.length) throw new Error("The Excel file does not contain any worksheets.");
+    return sheets;
+  }
+
+  function delimiterFor(source, preferred) {
+    const candidates = [preferred, ...[",", ";", "\t"].filter((separator) => separator !== preferred)];
+    const frequencies = new Map(candidates.map((candidate) => [candidate, new Map()]));
+    const counts = new Map();
+    let quoted = false;
+    let rows = 0;
+    for (let index = 0; index <= source.length && rows < 12; index++) {
+      const character = source[index];
+      if (character === '"') {
+        if (quoted && source[index + 1] === '"') index++;
+        else quoted = !quoted;
+      } else if (!quoted && frequencies.has(character)) {
+        counts.set(character, (counts.get(character) ?? 0) + 1);
+      } else if (!quoted && (character === "\n" || character === "\r" || character === undefined)) {
+        if (character === "\r" && source[index + 1] === "\n") index++;
+        for (const [candidate, count] of counts) {
+          const frequency = frequencies.get(candidate);
+          frequency.set(count, (frequency.get(count) ?? 0) + 1);
+        }
+        if (counts.size) rows++;
+        counts.clear();
+      }
+    }
+    let best = preferred;
+    let highest = 0;
+    for (const [candidate, frequency] of frequencies) {
+      for (const [count, repeats] of frequency) {
+        const score = repeats * (1 + Math.log2(count + 1));
+        if (score > highest) {
+          best = candidate;
+          highest = score;
+        }
+      }
+    }
+    return best;
+  }
+
+  function csvRows(source, delimiter) {
+    const rows = [];
+    let row = [];
+    let field = "";
+    let quoted = false;
+    for (let index = 0; index < source.length; index++) {
+      const character = source[index];
+      if (quoted) {
+        if (character === '"' && source[index + 1] === '"') {
+          field += '"';
+          index++;
+        } else if (character === '"') {
+          quoted = false;
+        } else {
+          field += character;
+        }
+      } else if (character === '"' && !field.length) {
+        quoted = true;
+      } else if (character === delimiter) {
+        row.push(field);
+        field = "";
+      } else if (character === "\n" || character === "\r") {
+        if (character === "\r" && source[index + 1] === "\n") index++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+      } else {
+        field += character;
+      }
+    }
+    if (quoted) throw new Error("A quoted value in the CSV file has no closing quote.");
+    if (field || row.length) rows.push([...row, field]);
+    while (rows.length && rows.at(-1).every((value) => value === "")) rows.pop();
+    return rows;
+  }
+
+  async function read(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) return readWorkbook(bytes);
+    if (/\.xlsx?$/i.test(file.name) || /\.xlsm$/i.test(file.name)) {
+      throw new Error("Save the Excel file as a standard .xlsx workbook or CSV, then try again.");
+    }
+
+    let text = decodeText(bytes);
+    const declaration = /^sep=([,;\t])(?:\r\n|[\r\n])/i.exec(text);
+    const preferred = /\.tsv$/i.test(file.name) ? "\t" : ",";
+    const delimiter = declaration?.[1] ?? delimiterFor(text, preferred);
+    if (declaration) text = text.slice(declaration[0].length);
+    return [{ name: file.name.replace(/\.[^.]*$/, "") || "Sheet 1", rows: csvRows(text, delimiter) }];
+  }
+
+  function escapeXML(value) {
+    return String(value).replace(/[<>&"']/g, (character) => ({
+      "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;",
+    })[character]);
+  }
+
+  function escapeCellText(value) {
+    const escaped = String(value).replace(/_x[0-9a-f]{4}_|[\u0000-\u0008\u000b-\u001f\ufffe\uffff]/gi, (match) => {
+      if (match.length > 1) return "_x005F_" + match.slice(1);
+      return "_x" + match.charCodeAt(0).toString(16).padStart(4, "0") + "_";
+    });
+    return escapeXML(escaped);
+  }
+
+  function columnLabel(index) {
+    let label = "";
+    let number = index + 1;
+    while (number > 0) {
+      number--;
+      label = String.fromCharCode(65 + number % 26) + label;
+      number = Math.floor(number / 26);
+    }
+    return label;
+  }
+
+  function worksheetXML(rows) {
+    if (rows.length > maxRows) throw new Error("This sheet has more rows than Excel can store.");
+    const widths = [];
+    const data = rows.map((row, rowIndex) => {
+      if (row.length > maxColumns) throw new Error("This sheet has more columns than Excel can store.");
+      const rowNumber = rowIndex + 1;
+      const style = rowIndex === 0 ? ' s="1"' : "";
+      const cells = row.map((value, column) => {
+        if (value == null || value === "") return "";
+        const length = String(value).split(/[\r\n]/).reduce((max, line) => Math.max(max, line.length), 0);
+        widths[column] = Math.max(widths[column] ?? 10, Math.min(56, length + 3));
+        const label = columnLabel(column) + rowNumber;
+        if (typeof value === "number" && Number.isFinite(value)) return '<c r="' + label + '"' + style + '><v>' + value + '</v></c>';
+        if (typeof value === "boolean") return '<c r="' + label + '"' + style + ' t="b"><v>' + Number(value) + '</v></c>';
+        return '<c r="' + label + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' +
+          escapeCellText(value) + '</t></is></c>';
+      }).join("");
+      return cells ? '<row r="' + rowNumber + '">' + cells + '</row>' : "";
+    }).join("");
+    const columns = widths.map((width, index) => {
+      const number = index + 1;
+      return '<col min="' + number + '" max="' + number + '" width="' + width + '" customWidth="1"/>';
+    }).join("");
+    const filter = widths.length && rows.length > 1 ?
+      '<autoFilter ref="A1:' + columnLabel(widths.length - 1) + rows.length + '"/>' : "";
+    const views = '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>';
+    return xmlHeader + '<worksheet xmlns="' + spreadsheetNamespace + '">' + views +
+      (columns ? '<cols>' + columns + '</cols>' : "") +
+      '<sheetData>' + data + '</sheetData>' + filter + '</worksheet>';
+  }
+
+  function uniqueSheetNames(sheets) {
+    const used = new Set();
+    return sheets.map((sheet, index) => {
+      const base = String(sheet.name || "").replace(/[\[\]:*?/\\]/g, " ").trim().replace(/^'+|'+$/g, "") || "Sheet " + (index + 1);
+      let name = base.slice(0, 31).replace(/'+$/, "");
+      for (let attempt = 2; used.has(name.toLowerCase()); attempt++) {
+        const suffix = " (" + attempt + ")";
+        name = base.slice(0, 31 - suffix.length) + suffix;
+      }
+      used.add(name.toLowerCase());
+      return escapeXML(name);
+    });
+  }
+
+  function styleXML() {
+    return xmlHeader + '<styleSheet xmlns="' + spreadsheetNamespace + '">' +
+      '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>' +
+      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+      '<fill><patternFill patternType="solid"><fgColor rgb="FF20483B"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+      '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  }
+
+  function zipWorkbook(entries) {
+    const files = [];
+    const directory = [];
+    let offset = 0;
+    let directorySize = 0;
+    for (const [path, source] of entries) {
+      const name = encoder.encode(path);
+      const data = encoder.encode(source);
+      const crc = crc32(data);
+
+      const header = new Uint8Array(30 + name.length);
+      const file = new DataView(header.buffer);
+      file.setUint32(0, 0x04034b50, true);
+      file.setUint16(4, 20, true);
+      file.setUint16(6, 0x0800, true);
+      file.setUint16(12, 0x0021, true);
+      file.setUint32(14, crc, true);
+      file.setUint32(18, data.length, true);
+      file.setUint32(22, data.length, true);
+      file.setUint16(26, name.length, true);
+      header.set(name, 30);
+      files.push(header, data);
+
+      const central = new Uint8Array(46 + name.length);
+      const record = new DataView(central.buffer);
+      record.setUint32(0, 0x02014b50, true);
+      record.setUint16(4, 20, true);
+      record.setUint16(6, 20, true);
+      record.setUint16(8, 0x0800, true);
+      record.setUint16(14, 0x0021, true);
+      record.setUint32(16, crc, true);
+      record.setUint32(20, data.length, true);
+      record.setUint32(24, data.length, true);
+      record.setUint16(28, name.length, true);
+      record.setUint32(42, offset, true);
+      central.set(name, 46);
+      directory.push(central);
+      directorySize += central.length;
+      offset += header.length + data.length;
+    }
+    const end = new Uint8Array(22);
+    const trailer = new DataView(end.buffer);
+    trailer.setUint32(0, 0x06054b50, true);
+    trailer.setUint16(8, entries.length, true);
+    trailer.setUint16(10, entries.length, true);
+    trailer.setUint32(12, directorySize, true);
+    trailer.setUint32(16, offset, true);
+    return new Blob([...files, ...directory, end], { type: workbookType });
+  }
+
+  function workbook(sheets) {
+    if (!sheets.length) throw new Error("Add a sheet before saving the workbook.");
+    const names = uniqueSheetNames(sheets);
+    const indexes = sheets.map((_, index) => index + 1);
+    const contentNamespace = "http://schemas.openxmlformats.org/package/2006/content-types";
+    const mimePrefix = "application/vnd.openxmlformats-officedocument.spreadsheetml.";
+    const worksheetTypes = indexes.map((index) => '<Override PartName="/xl/worksheets/sheet' + index +
+      '.xml" ContentType="' + mimePrefix + 'worksheet+xml"/>').join("");
+    const sheetNames = names.map((name, index) => '<sheet name="' + name +
+      '" sheetId="' + (index + 1) + '" r:id="rId' + (index + 1) + '"/>').join("");
+    const sheetRelations = indexes.map((index) => '<Relationship Id="rId' + index + '" Type="' +
+      officeRelationships + '/worksheet" Target="worksheets/sheet' + index + '.xml"/>').join("");
+    const entries = [
+      ["[Content_Types].xml", xmlHeader + '<Types xmlns="' + contentNamespace + '">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/xl/workbook.xml" ContentType="' + mimePrefix + 'sheet.main+xml"/>' +
+        '<Override PartName="/xl/styles.xml" ContentType="' + mimePrefix + 'styles+xml"/>' + worksheetTypes + '</Types>'],
+      ["_rels/.rels", xmlHeader + '<Relationships xmlns="' + packageRelationships + '">' +
+        '<Relationship Id="rId1" Type="' + officeRelationships + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ["xl/workbook.xml", xmlHeader + '<workbook xmlns="' + spreadsheetNamespace + '" xmlns:r="' + officeRelationships + '">' +
+        '<bookViews><workbookView/></bookViews><sheets>' + sheetNames + '</sheets></workbook>'],
+      ["xl/_rels/workbook.xml.rels", xmlHeader + '<Relationships xmlns="' + packageRelationships + '">' +
+        sheetRelations + '<Relationship Id="rId' + (sheets.length + 1) + '" Type="' + officeRelationships +
+        '/styles" Target="styles.xml"/></Relationships>'],
+      ["xl/styles.xml", styleXML()],
+      ...sheets.map((sheet, index) => ["xl/worksheets/sheet" + (index + 1) + ".xml", worksheetXML(sheet.rows)]),
+    ];
+    return zipWorkbook(entries);
+  }
+
+  return { read, workbook };
+})();
+
+</script>
+  <script>
+'use strict';
+
+const ICONS = {
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".7"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/>',
+  layout: '<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/>',
+  receipt: '<path d="M6 21V4l2-1 2 1 2-1 2 1 2-1 2 1v17l-2-1-2 1-2-1-2 1-2-1zM9 8h6m-6 4h6m-6 4h4"/>',
+  plusbox: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M8 12h8m-4-4v8"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5 9-5zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>',
+  upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"/>',
+  download: '<path d="M12 4v12m-4-4 4 4 4-4M4 17v3h16v-3"/>',
+  'chevron-right': '<path d="m9 6 6 6-6 6"/>',
+  undo: '<path d="m9 5-5 5 5 5m-5-5h10a5 5 0 0 1 0 10h-2"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9M8 5.25l8 4.5"/>',
+  drawers: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18M10 8h4m-4 8h4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>'
+};
+
+const PAGES = {
+  overview: 'Overview', bill: 'Add bill', component: 'Add component',
+  find: 'Find & use', assembly: 'Assemble boards', import: 'Import inventory'
+};
+const UPLOAD = {
+  bill: { mode: 'bill', title: 'Add bill', description: 'Receive components from a supplier bill or purchase sheet.', guide: 'Include quantity and a part number, or quantity with the component type, value, and footprint.', action: 'Add to inventory' },
+  import: { mode: 'inventory', title: 'Import inventory', description: 'Start with your existing Component_Sheet.xlsx workbook.', guide: 'Include quantity and a part number, or quantity with type, value, and footprint. Location columns are optional.', action: 'Import inventory' },
+  assembly: { mode: 'bom', title: 'Assemble boards', description: 'Multiply a bill of materials by the number of boards, then download an Excel pick sheet.', guide: 'Include a part number, or value and footprint, and a per-board quantity or reference designators.', action: 'Deduct stock & download' }
+};
+const STORAGE_KEY = 'inventory';
+const EMPTY = { stock: [], history: [], revision: 0 };
+const main = document.getElementById('main');
+const dialog = document.getElementById('dialog');
+const undoButton = document.getElementById('undo-button');
+const exportButton = document.getElementById('export-button');
+const menuButton = document.querySelector('.menu-button');
+const scrim = document.querySelector('.menu-scrim');
+const uploads = new Map();
+const quantityFormat = new Intl.NumberFormat();
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const formatNumber = (value) => quantityFormat.format(value);
+const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+const iconSpan = (name) => `<span data-icon="${name}">${icon(name)}</span>`;
+const sectionIcon = (name, tone = 'violet') => `<span class="section-icon tone-${tone}">${icon(name)}</span>`;
+let snapshot = EMPTY;
+let database;
+let booting = true;
+let busy = false;
+let storageError = '';
+let drawer = 'A1';
+let search = '';
+let page = currentPage();
+let pendingPlace = null;
+let previousComponent = null;
+let lastAssembly = null;
+let versionChannel;
+
+function currentPage() {
+  const route = location.hash.slice(1);
+  return Object.hasOwn(PAGES, route) ? route : 'overview';
+}
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('lab-stock', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('state');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function readSnapshot() {
+  return new Promise((resolve, reject) => {
+    const request = database.transaction('state').objectStore('state').get(STORAGE_KEY);
+    request.onsuccess = () => resolve(request.result || EMPTY);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function changeStock(label, calculate, undo = false) {
+  if (!database) return Promise.reject(new Error(storageError));
+  if (busy) return Promise.reject(new Error('An inventory change is already being saved.'));
+  const expectedRevision = snapshot.revision;
+  busy = true;
+  syncButtons();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction('state', 'readwrite');
+    const store = transaction.objectStore('state');
+    const request = store.get(STORAGE_KEY);
+    let result;
+    let next;
+    let failure;
+    request.onsuccess = () => {
+      const stored = request.result || EMPTY;
+      try {
+        if (stored.revision !== expectedRevision) {
+          snapshot = stored;
+          throw new Error('Inventory changed in another tab. Review the updated quantities and try again.');
+        }
+        const previous = stored.history.at(-1);
+        if (undo && !previous) throw new Error('There is nothing to undo.');
+        result = undo ? { stock: previous.stock, label: previous.label } : calculate(stored.stock);
+        const history = undo ? stored.history.slice(0, -1) : [...stored.history.slice(-29), { label, stock: stored.stock }];
+        next = { stock: result.stock, history, revision: stored.revision + 1 };
+        store.put(next, STORAGE_KEY);
+      } catch (error) {
+        failure = error;
+        transaction.abort();
+      }
+    };
+    transaction.oncomplete = () => {
+      snapshot = next;
+      versionChannel?.postMessage(next.revision);
+      resolve(result);
+    };
+    transaction.onabort = () => reject(failure || transaction.error || new Error('The inventory change could not be saved.'));
+  }).finally(() => {
+    busy = false;
+    syncButtons();
+  });
+}
+
+function syncButtons() {
+  const latest = snapshot.history.at(-1);
+  undoButton.disabled = busy || !latest || Boolean(storageError);
+  undoButton.title = latest ? `Undo ${latest.label}` : 'No changes to undo';
+  exportButton.disabled = booting || busy || Boolean(storageError);
+}
+
+function setMenu(open) {
+  document.body.classList.toggle('menu-open', open);
+  menuButton.setAttribute('aria-expanded', String(open));
+  menuButton.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  scrim.hidden = !open;
+}
+
+function navigate(target) {
+  if (currentPage() === target && location.hash === `#${target}`) {
+    render();
+    return;
+  }
+  location.hash = target;
+}
+
+function toast(message, error = false) {
+  const element = document.createElement('div');
+  element.className = `toast${error ? ' is-error' : ''}`;
+  element.innerHTML = `${iconSpan(error ? 'alert' : 'check')}<span>${esc(message)}</span>`;
+  document.getElementById('toast-stack').append(element);
+  setTimeout(() => element.remove(), error ? 6500 : 4300);
+}
+
+function heading(title, description, actions = '') {
+  return `<div class="page-heading"><div><h1>${esc(title)}</h1><p>${esc(description)}</p></div>${actions ? `<div class="heading-actions">${actions}</div>` : ''}</div>`;
+}
+
+function render() {
+  page = currentPage();
+  document.title = `Lab Stock — ${PAGES[page]}`;
+  document.getElementById('page-crumb').textContent = PAGES[page];
+  document.querySelectorAll('[data-page]').forEach((link) => {
+    if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  syncButtons();
+  if (booting) return;
+  if (page === 'overview') renderOverview();
+  if (page === 'component') renderComponent();
+  if (page === 'find') renderFind();
+  if (page in UPLOAD) renderUploadPage();
+  if (storageError) main.insertAdjacentHTML('afterbegin', `<p class="alert alert-error storage-banner">${esc(storageError)}</p>`);
+}
+
+function stat(label, value, total, symbol, tone) {
+  return `<div class="stat"><span class="stat-icon tone-${tone}">${icon(symbol)}</span><div><div class="stat-label">${esc(label)}</div><span class="stat-number">${formatNumber(value)}${total ? `<span class="stat-total">/ ${total}</span>` : ''}</span></div></div>`;
+}
+
+function lotName(lot) {
+  return lot.value || lot.mpn || lot.supplierPartNumber || lot.description || lot.type || 'Component';
+}
+
+function renderOverview() {
+  const occupancy = LabInventory.occupancy(snapshot.stock);
+  const drawerIds = LabInventory.locations();
+  const busyDrawers = drawerIds.filter((id) => occupancy[id].some(Boolean)).length;
+  const reserved = drawerIds.reduce((sum, id) => sum + occupancy[id].filter(Boolean).length, 0);
+  const units = snapshot.stock.reduce((sum, lot) => sum + lot.qty, 0);
+  const actions = `${snapshot.stock.length ? '' : `<a class="button" href="#import">${iconSpan('upload')}Import inventory</a>`}<a class="button button-primary" href="#component">${iconSpan('plus')}Add component</a>`;
+  main.innerHTML = `
+    ${heading('Component inventory', 'Manage stock, drawer locations, and board assembly.', actions)}
+    <section class="stats" aria-label="Inventory summary">
+      ${stat('Component lots', snapshot.stock.length, 0, 'box', 'violet')}
+      ${stat('Units on hand', units, 0, 'layers', 'blue')}
+      ${stat('Places occupied', reserved, 240, 'layout', 'green')}
+      ${stat('Drawers in use', busyDrawers, 60, 'drawers', 'amber')}
+    </section>
+    <div class="dashboard-grid">
+      <section class="card map-card" aria-labelledby="map-title">
+        <div class="card-head"><div><h2 id="map-title">Drawer map</h2><p>10 rows × 6 columns · 4 places per drawer</p></div>
+          <div class="legend" aria-label="Map legend"><span><i class="depleted-key"></i>Out of stock</span><span><i></i>Free place</span><span><i class="occupied-key"></i>In stock</span><span><i class="selected-key"></i>Selected</span></div>
+        </div>
+        <div class="map" id="drawer-map"></div>
+      </section>
+      <section class="card drawer-card" id="drawer-details" aria-labelledby="drawer-title"></section>
+    </div>
+    ${inventoryCard('Component list', 'Search by value, type, part number, or drawer.')}`;
+  renderDrawerMap(occupancy);
+  renderDrawerDetails(occupancy);
+  bindStockSearch();
+  main.querySelector('#drawer-map').addEventListener('click', (event) => {
+    const target = event.target.closest('[data-drawer]');
+    if (!target) return;
+    drawer = target.dataset.drawer;
+    main.querySelectorAll('[data-drawer]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.drawer === drawer)));
+    renderDrawerDetails(occupancy);
+  });
+}
+
+function renderDrawerMap(occupancy) {
+  let grid = `<span aria-hidden="true"></span>${[1, 2, 3, 4, 5, 6].map((column) => `<span class="axis" aria-hidden="true">${column}</span>`).join('')}`;
+  for (const row of 'ABCDEFGHIJ') {
+    grid += `<span class="axis" aria-hidden="true">${row}</span>`;
+    for (let column = 1; column <= 6; column += 1) {
+      const id = `${row}${column}`;
+      const slots = occupancy[id];
+      const count = slots.filter(Boolean).length;
+      const depleted = slots.filter((lot) => lot?.qty === 0).length;
+      const label = `Drawer ${id}, ${count} of 4 places occupied${depleted ? `, ${depleted} out of stock` : ''}`;
+      const dots = slots.map((lot) => `<i class="${lot ? (lot.qty === 0 ? 'depleted' : 'occupied') : ''}"></i>`).join('');
+      grid += `<button class="drawer-cell" type="button" data-drawer="${id}" aria-pressed="${id === drawer}" aria-label="${label}"><span>${id}</span><span class="slot-dots" aria-hidden="true">${dots}</span></button>`;
+    }
+  }
+  document.getElementById('drawer-map').innerHTML = grid;
+}
+
+function renderDrawerDetails(occupancy) {
+  const slots = occupancy[drawer];
+  const lots = [...new Map(slots.filter(Boolean).map((lot) => [lot.id, lot])).values()];
+  const free = slots.filter((lot) => !lot).length;
+  const drawerText = free === 4 ? 'This drawer is empty.' : `${lots.length} component ${lots.length === 1 ? 'lot' : 'lots'} in this drawer.`;
+  const places = slots.map((lot, index) => {
+    const depleted = lot?.qty === 0;
+    const name = lot ? esc(lotName(lot)) : 'Free';
+    const status = depleted ? ' is-depleted' : lot ? ' is-occupied' : '';
+    const action = lot ? `data-stock-action="${depleted ? 'move' : 'issue'}" data-id="${esc(lot.id)}"` : `data-place="${index + 1}"`;
+    const label = lot ? `${name}${depleted ? ', out of stock' : ''}` : 'free. Add a component';
+    return `<button type="button" class="drawer-slot${status}" ${action} aria-label="Place ${index + 1}, ${label}"><span class="slot-label">Place ${index + 1}</span><span class="slot-contents">${name}</span>${depleted ? '<span class="slot-label">Out of stock</span>' : ''}</button>`;
+  }).join('');
+  document.getElementById('drawer-details').innerHTML = `
+    <div class="drawer-intro">${sectionIcon('drawers')}<div><h2 id="drawer-title">Drawer ${drawer}</h2><p>${drawerText}</p></div></div>
+    <p class="drawer-status">${free} of 4 places free</p>
+    <div class="drawer-slots">${places}</div>
+    ${lots.length ? `<div class="drawer-lots">${lots.map((lot) => `<div class="drawer-lot"><div><strong>${esc(lotName(lot))}</strong><p class="muted">${formatNumber(lot.qty)} on hand${lot.footprint ? ` · ${esc(lot.footprint)}` : ''}</p></div>${stockActions(lot)}</div>`).join('')}</div>` : ''}
+    ${free ? `<button class="button drawer-action" data-place="${slots.findIndex((lot) => !lot) + 1}">${iconSpan('plus')}Add to this drawer</button>` : ''}`;
+}
+
+function inventoryCard(title, description) {
+  return `<section class="card" aria-labelledby="stock-title"><div class="inventory-head"><div><h2 id="stock-title">${title}</h2><p class="muted">${description}</p></div><label class="searchbox">${icon('search')}<input type="search" id="stock-search" value="${esc(search)}" placeholder="Search components" aria-label="Search components"></label></div><div id="stock-results">${stockResults()}</div></section>`;
+}
+
+function renderFind() {
+  main.innerHTML = `${heading('Find & use', 'Find a component by value, type, part number, footprint, or drawer.')}<div class="notice-area">${inventoryCard('Available stock', 'Select Use stock to deduct the quantity you take.')}</div>`;
+  bindStockSearch();
+}
+
+function bindStockSearch() {
+  document.getElementById('stock-search').addEventListener('input', (event) => {
+    search = event.currentTarget.value;
+    document.getElementById('stock-results').innerHTML = stockResults();
+  });
+}
+
+function locationTag(lot) {
+  return `<span class="location${lot.drawer ? '' : ' is-unassigned'}">${esc(LabInventory.formatLocation(lot))}</span>`;
+}
+
+function stockActions(lot, canDelete = false) {
+  const deleteButton = canDelete ? `<button class="button button-small button-delete" data-stock-action="delete" data-id="${esc(lot.id)}">Delete</button>` : '';
+  return `<div class="row-actions"><button class="button button-small" data-stock-action="move" data-id="${esc(lot.id)}">${lot.drawer ? 'Move' : 'Assign'}</button><button class="button button-small" data-stock-action="issue" data-id="${esc(lot.id)}"${lot.qty ? '' : ' disabled'}>Use stock</button>${deleteButton}</div>`;
+}
+
+function stockResults() {
+  const searching = Boolean(search.trim());
+  const found = LabInventory.search(snapshot.stock, search);
+  if (!found.length) return `<div class="empty-state">${sectionIcon(searching ? 'search' : 'box')}<h3>${searching ? 'No matching components' : 'No components yet'}</h3><p>${searching ? 'Try a different value, part number, or drawer.' : 'Import your workbook or add your first component.'}</p></div>`;
+  return `<div class="table-scroll"><table><thead><tr><th scope="col">Component</th><th scope="col">Type</th><th scope="col">Footprint</th><th scope="col">Location</th><th scope="col" class="numeric">On hand</th><th scope="col">Actions</th></tr></thead><tbody>${found.map((lot) => `<tr><td><span class="cell-primary">${esc(lotName(lot))}</span>${lot.mpn && lot.mpn !== lotName(lot) ? `<small>${esc(lot.mpn)}</small>` : ''}${lot.description ? `<small><br>${esc(lot.description)}</small>` : ''}</td><td>${esc(lot.type || '—')}</td><td>${esc(lot.footprint || '—')}</td><td>${locationTag(lot)}</td><td class="numeric"><strong>${formatNumber(lot.qty)}</strong></td><td>${stockActions(lot, true)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function field(id, label, options = {}) {
+  const { value = '', type = 'text', attributes = '', placeholder = '' } = options;
+  return `<label class="field" for="${id}">${label}<input id="${id}" name="${id}" type="${type}" value="${esc(value)}"${attributes ? ` ${attributes}` : ''}${placeholder ? ` placeholder="${esc(placeholder)}"` : ''}></label>`;
+}
+
+function option(value, label, current) {
+  return `<option value="${esc(value)}"${String(value) === String(current) ? ' selected' : ''}>${esc(label)}</option>`;
+}
+
+function locationFields(prefix, location, canAuto) {
+  const { drawer: chosenDrawer, span = 1 } = location;
+  return `<div class="form-grid">
+    <label class="field" for="${prefix}-span">Places needed<select id="${prefix}-span">${[1, 2, 3, 4].map((size) => option(size, `${size} ${size === 1 ? 'place' : 'places'}`, span)).join('')}</select></label>
+    <label class="field" for="${prefix}-drawer">Drawer<select id="${prefix}-drawer">${canAuto ? option('auto', 'Auto-assign a drawer', chosenDrawer) : ''}${option('', 'Unassigned', chosenDrawer)}${LabInventory.locations().map((id) => option(id, id, chosenDrawer)).join('')}</select></label>
+    <label class="field" for="${prefix}-slot">Starting place<select id="${prefix}-slot"></select></label>
+  </div><p class="muted location-help" id="${prefix}-location-help"></p>`;
+}
+
+function bindLocationFields(container, prefix, selectedSlot, excludedId) {
+  const size = container.querySelector(`#${prefix}-span`);
+  const drawerSelect = container.querySelector(`#${prefix}-drawer`);
+  const slot = container.querySelector(`#${prefix}-slot`);
+  const helper = container.querySelector(`#${prefix}-location-help`);
+  const occupancy = LabInventory.occupancy(snapshot.stock, excludedId);
+  function update(preferredSlot) {
+    const span = Number(size.value);
+    const drawerId = drawerSelect.value;
+    const specified = drawerId && drawerId !== 'auto';
+    const current = Number(preferredSlot) > 5 - span ? '' : preferredSlot;
+    slot.disabled = !specified;
+    slot.innerHTML = option('', specified ? 'First available' : '—', current) + Array.from({ length: specified ? 5 - span : 0 }, (_, index) => option(index + 1, `Place ${index + 1}`, current)).join('');
+    if (!drawerId) helper.textContent = 'Assign a drawer later from Find & use.';
+    else if (!specified) helper.textContent = 'Use an existing matching location or the first drawer with enough room.';
+    else {
+      const spaces = occupancy[drawerId];
+      const reserved = spaces.map((lot, index) => lot ? index + 1 : null).filter(Boolean);
+      helper.textContent = reserved.length ? `${drawerId} occupied places: ${reserved.join(', ')}.` : `All four places in ${drawerId} are free.`;
+    }
+  }
+  update(selectedSlot || '');
+  size.addEventListener('change', () => update(slot.value));
+  drawerSelect.addEventListener('change', () => update(''));
+}
+
+function readLocation(container, prefix) {
+  const selected = container.querySelector(`#${prefix}-drawer`).value;
+  return { drawer: selected === 'auto' ? '' : selected, autoPlace: selected === 'auto', slot: container.querySelector(`#${prefix}-slot`).value || null, span: Number(container.querySelector(`#${prefix}-span`).value) };
+}
+
+function renderComponent() {
+  const placement = pendingPlace || { drawer: 'auto', slot: null, span: 1 };
+  pendingPlace = null;
+  const success = previousComponent ? `<div class="alert alert-success" role="status">Added ${formatNumber(previousComponent.qty)} × ${esc(previousComponent.name)} · ${esc(LabInventory.formatLocation(previousComponent))}</div>` : '';
+  main.innerHTML = `${heading('Add component', 'Record a component and choose how much drawer space it needs.')}
+    <form class="form-layout" id="component-form">
+      ${success}
+      <section class="card form-card" aria-labelledby="component-details"><h2 id="component-details">Component details</h2><p>Enter a part number or enough detail to identify the component.</p>
+        <div class="form-grid">
+          ${field('component-type', 'Type', { placeholder: 'e.g. Resistor', attributes: 'list="component-types"' })}
+          ${field('component-value', 'Value', { placeholder: 'e.g. 10 kΩ' })}
+          ${field('component-footprint', 'Footprint', { placeholder: 'e.g. 0603' })}
+          ${field('component-qty', 'Quantity', { type: 'number', value: '1', attributes: 'min="1" step="1" required' })}
+          ${field('component-mpn', 'Part number', { placeholder: 'Manufacturer part number' })}
+          ${field('component-description', 'Description')}
+          <datalist id="component-types">${['Resistor', 'Capacitor', 'Inductor', 'Diode', 'Transistor', 'IC', 'Connector', 'Switch', 'Sensor'].map((type) => `<option value="${type}"></option>`).join('')}</datalist>
+        </div>
+        <details class="form-optional"><summary>Supplier, manufacturer, or notes</summary><div class="form-grid">
+          ${field('component-manufacturer', 'Manufacturer')}${field('component-supplier', 'Supplier')}${field('component-supplierPartNumber', 'Supplier part number')}
+          <label class="field full-width">Notes<textarea id="component-notes" rows="2"></textarea></label>
+        </div></details>
+      </section>
+      <section class="card form-card" aria-labelledby="component-location"><h2 id="component-location">Drawer location</h2><p>A large component can occupy up to four consecutive places in one drawer.</p>${locationFields('component', placement, true)}</section>
+      <div class="form-action-bar"><p class="form-message" id="component-error" role="alert"></p><button class="button button-primary" type="submit"${storageError ? ' disabled' : ''}>${iconSpan('plus')}Add component</button></div>
+    </form>`;
+  const form = document.getElementById('component-form');
+  bindLocationFields(form, 'component', placement.slot);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    const message = form.querySelector('#component-error');
+    const fields = ['mpn', 'qty', 'type', 'value', 'footprint', 'description', 'notes', 'manufacturer', 'supplier', 'supplierPartNumber'];
+    const values = Object.fromEntries(fields.map((name) => [name, form.querySelector(`#component-${name}`).value]));
+    const part = { ...values, ...readLocation(form, 'component') };
+    button.disabled = true;
+    message.textContent = '';
+    try {
+      const result = await changeStock('adding a component', (stock) => {
+        const updated = LabInventory.add(stock, [part]);
+        const previousAmounts = new Map(stock.map((lot) => [lot.id, lot.qty]));
+        const added = updated.find((lot) => previousAmounts.get(lot.id) !== lot.qty);
+        return { stock: updated, added };
+      });
+      if (result.added.drawer) drawer = result.added.drawer;
+      previousComponent = { ...result.added, qty: Number(values.qty), name: lotName(result.added) };
+      toast(`Component added · ${LabInventory.formatLocation(result.added)}`);
+      if (page === 'component') render();
+    } catch (error) {
+      button.disabled = false;
+      message.textContent = error.message;
+    }
+  });
+}
+
+function showStockDialog(action, id) {
+  const lot = snapshot.stock.find((item) => item.id === id);
+  if (!lot) return;
+  const openedRevision = snapshot.revision;
+  const isIssue = action === 'issue';
+  const isDelete = action === 'delete';
+  const partNumber = isDelete && lot.mpn && lot.mpn !== lotName(lot) ? ` · ${esc(lot.mpn)}` : '';
+  const title = isDelete ? 'Delete component' : isIssue ? 'Use stock' : lot.drawer ? 'Move component' : 'Assign component';
+  const submitText = isDelete ? 'Delete component' : isIssue ? 'Deduct stock' : 'Save location';
+  let formFields;
+  if (isDelete) {
+    formFields = `<p class="muted">This removes the selected lot and its quantity from inventory.${lot.drawer ? ' Its drawer places will be freed.' : ''} You can undo this.</p>`;
+  } else if (isIssue) {
+    formFields = field('issue-qty', 'Quantity to use', { type: 'number', value: '1', attributes: `min="1" max="${lot.qty}" step="1" required autofocus` });
+  } else {
+    formFields = locationFields('move', { drawer: lot.drawer, slot: lot.slot, span: lot.span }, false);
+  }
+  dialog.innerHTML = `<form class="dialog-inner"><div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="button icon-button" type="button" data-close-dialog aria-label="Close">${icon('close')}</button></div>
+    <p class="muted"><strong>${esc(lotName(lot))}</strong>${partNumber} · ${esc(LabInventory.formatLocation(lot))} · ${formatNumber(lot.qty)} on hand</p>
+    ${formFields}<p class="alert alert-error" role="alert" id="dialog-error"></p>
+    <div class="form-action-bar"><button class="button" type="button" data-close-dialog${isDelete ? ' autofocus' : ''}>Cancel</button><button class="button ${isDelete ? 'button-danger' : 'button-primary'}" type="submit"${storageError ? ' disabled' : ''}>${submitText}</button></div></form>`;
+  const form = dialog.querySelector('form');
+  if (!isIssue && !isDelete) bindLocationFields(form, 'move', lot.slot, id);
+  dialog.querySelectorAll('[data-close-dialog]').forEach((button) => button.addEventListener('click', () => dialog.close()));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    const message = form.querySelector('#dialog-error');
+    const issued = isIssue ? form.querySelector('#issue-qty').value : null;
+    const destination = isIssue || isDelete ? null : readLocation(form, 'move');
+    button.disabled = true;
+    message.textContent = '';
+    try {
+      if (isDelete) {
+        await changeStock('deleting a component', (stock) => {
+          const current = stock.find((item) => item.id === id);
+          if (!current || ['qty', 'drawer', 'slot', 'span'].some((key) => current[key] !== lot[key])) {
+            throw new Error('This component changed. Close this dialog and review its current stock before deleting.');
+          }
+          return { stock: stock.filter((item) => item.id !== id) };
+        });
+        dialog.close();
+        if (lot.drawer) drawer = lot.drawer;
+        toast(`Deleted ${lotName(lot)}.`);
+        render();
+        document.getElementById('stock-search')?.focus();
+        return;
+      }
+      const result = await changeStock(isIssue ? 'using stock' : 'moving a component', (stock) => ({ stock: isIssue ? LabInventory.issue(stock, id, issued) : LabInventory.move(stock, id, destination) }));
+      dialog.close();
+      const updated = result.stock.find((item) => item.id === id);
+      if (updated.drawer) drawer = updated.drawer;
+      toast(isIssue ? `Deducted ${formatNumber(issued)} × ${lotName(lot)}` : `Location saved · ${LabInventory.formatLocation(updated)}`);
+      render();
+    } catch (error) {
+      if (isDelete && snapshot.revision !== openedRevision) render();
+      button.disabled = false;
+      message.textContent = error.message;
+    }
+  });
+  dialog.showModal();
+}
+
+function uploadState(route) {
+  if (!uploads.has(route)) uploads.set(route, { sheets: [], index: 0, name: '', loading: false, error: '', autoPlace: true, boardCount: '1' });
+  return uploads.get(route);
+}
+
+function renderUploadPage() {
+  const route = page;
+  const settings = UPLOAD[route];
+  const file = uploadState(route);
+  const assembly = route === 'assembly';
+  main.innerHTML = `${heading(settings.title, settings.description)}
+    <div class="form-layout">
+      <section class="card form-card" aria-labelledby="upload-title">
+        <h2 id="upload-title">${assembly ? 'Bill of materials' : route === 'bill' ? 'Supplier bill' : 'Inventory workbook'}</h2>
+        <p>${settings.guide}</p>
+        <label class="upload-zone" id="upload-zone" for="source-file">
+          ${sectionIcon('upload')}<strong>${esc(file.loading ? 'Reading workbook…' : file.name || 'Choose a file or drag it here')}</strong>
+          <small>${file.name && !file.loading ? 'Choose a different file' : 'Excel (.xlsx), CSV, or TSV'}</small>
+          <input type="file" id="source-file" accept=".xlsx,.csv,.tsv" aria-label="${settings.title} file">
+        </label>
+        ${file.error ? `<p class="alert alert-error upload-error" role="alert">${esc(file.error)}</p>` : ''}
+        ${assembly || file.sheets.length ? `<div class="file-settings">
+          ${file.sheets.length ? `<label class="field" for="sheet-name">Worksheet<select id="sheet-name">${file.sheets.map((sheet, index) => option(index, sheet.name, file.index)).join('')}</select></label>` : ''}
+          ${assembly ? field('board-count', 'Number of boards', { type: 'number', value: file.boardCount, attributes: 'min="1" step="1" required' }) : ''}
+          ${route === 'bill' && file.sheets.length ? `<label class="check"><input id="auto-place" type="checkbox"${file.autoPlace ? ' checked' : ''}>Auto-assign drawer space</label>` : ''}
+        </div>` : ''}
+      </section>
+      <div class="notice-area" id="file-preview"></div>
+      ${assembly && lastAssembly ? `<div class="form-action-bar"><span class="muted">Last pick sheet · ${formatNumber(lastAssembly.boards)} ${Number(lastAssembly.boards) === 1 ? 'board' : 'boards'}</span><button type="button" class="button" id="last-pick">${iconSpan('download')}Download again</button></div>` : ''}
+    </div>`;
+  bindUpload(route, file);
+  renderFilePreview(route);
+}
+
+function bindUpload(route, file) {
+  const zone = document.getElementById('upload-zone');
+  const input = document.getElementById('source-file');
+  input.addEventListener('change', () => { if (input.files.length) loadFile(route, input.files[0]); });
+  zone.addEventListener('dragover', (event) => { event.preventDefault(); zone.classList.add('is-dragging'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('is-dragging'));
+  zone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    zone.classList.remove('is-dragging');
+    if (event.dataTransfer.files.length) loadFile(route, event.dataTransfer.files[0]);
+  });
+  document.getElementById('sheet-name')?.addEventListener('change', (event) => {
+    file.index = Number(event.target.value);
+    renderFilePreview(route);
+  });
+  document.getElementById('board-count')?.addEventListener('input', (event) => {
+    file.boardCount = event.target.value;
+    renderFilePreview(route);
+  });
+  document.getElementById('auto-place')?.addEventListener('change', (event) => {
+    file.autoPlace = event.target.checked;
+    renderFilePreview(route);
+  });
+  document.getElementById('last-pick')?.addEventListener('click', () => download(lastAssembly.blob, 'Assembly_Pick_List.xlsx'));
+}
+
+async function loadFile(route, selectedFile) {
+  const state = uploadState(route);
+  const ticket = Symbol();
+  Object.assign(state, { ticket, name: selectedFile.name, loading: true, sheets: [], error: '' });
+  if (page === route) render();
+  try {
+    const sheets = await LabSheets.read(selectedFile);
+    if (!sheets.length) throw new Error('This workbook has no worksheets.');
+    if (state.ticket !== ticket) return;
+    const mode = UPLOAD[route].mode;
+    const parsed = sheets.map((sheet) => ({ ...sheet, parsed: LabInventory.parseTable(sheet.rows, mode) }));
+    const score = (sheet) => sheet.parsed.headerRow ? 1 + sheet.parsed.rows.length : 0;
+    const index = parsed.reduce((best, sheet, position) => score(sheet) > score(parsed[best]) ? position : best, 0);
+    Object.assign(state, { sheets: parsed, index });
+  } catch (error) {
+    if (state.ticket === ticket) state.error = error.message;
+  } finally {
+    if (state.ticket === ticket) {
+      state.loading = false;
+      if (page === route) render();
+    }
+  }
+}
+
+function previewIdentity(row) {
+  return `<span class="cell-primary">${esc(lotName(row))}</span>${row.mpn && row.mpn !== lotName(row) ? `<small>${esc(row.mpn)}</small>` : ''}`;
+}
+
+function errorsList(messages) {
+  if (!messages.length) return '';
+  return `<div class="alert alert-error" role="alert"><strong>${messages.length === 1 ? 'Check the spreadsheet' : `Check ${formatNumber(messages.length)} spreadsheet issues`}</strong><ul>${messages.slice(0, 20).map((message) => `<li>${esc(message)}</li>`).join('')}${messages.length > 20 ? '<li>More issues follow. Correct the rows listed, then upload the file again.</li>' : ''}</ul></div>`;
+}
+
+function receiptRows(rows, route, file) {
+  return rows.map((row) => ({ ...row, autoPlace: route === 'bill' && file.autoPlace && !row.drawer }));
+}
+
+function receiptWarnings(rows, route, file) {
+  let messages = [];
+  try {
+    LabInventory.add(route === 'import' ? [] : snapshot.stock, receiptRows(rows, route, file), { mode: UPLOAD[route].mode });
+  } catch (error) {
+    messages = [error.message];
+  }
+  return messages;
+}
+
+function receiptPreview(rows, route, file) {
+  return `<div class="table-scroll preview-table"><table><thead><tr><th scope="col">Component</th><th scope="col">Type</th><th scope="col">Footprint</th><th scope="col">Location</th><th scope="col" class="numeric">Quantity</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${previewIdentity(row)}<small>Row ${row.sourceRow}</small></td><td>${esc(row.type || '—')}</td><td>${esc(row.footprint || '—')}</td><td>${row.drawer ? `${locationTag(row)}${row.slot ? '' : '<small> · First available</small>'}` : route === 'bill' && file.autoPlace ? '<small>Automatic</small>' : locationTag(row)}</td><td class="numeric">${formatNumber(row.qty)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function assemblyPreview(plan) {
+  return `<div class="table-scroll preview-table"><table><thead><tr><th scope="col">Component</th><th scope="col">References</th><th scope="col" class="numeric">Per board</th><th scope="col" class="numeric">Needed</th><th scope="col">Pick locations</th></tr></thead><tbody>${plan.rows.map((line) => `<tr><td>${previewIdentity(line)}<small>${esc(line.type || '')}${line.type && line.footprint ? ' · ' : ''}${esc(line.footprint || '')}</small></td><td>${esc(line.reference || `Row ${line.sourceRow}`)}</td><td class="numeric">${formatNumber(line.perBoard)}</td><td class="numeric">${formatNumber(line.required)}</td><td>${line.allocations.map((allocation) => `<div class="pick-location">${locationTag(allocation)} <span>× ${formatNumber(allocation.qty)}</span></div>`).join('')}${line.error ? `<small class="assembly-error">${esc(line.error)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function renderFilePreview(route) {
+  const file = uploadState(route);
+  const target = document.getElementById('file-preview');
+  const sheet = file.sheets[file.index];
+  if (!sheet) return;
+  const { rows, errors } = sheet.parsed;
+  const assembly = route === 'assembly';
+  let messages = errors;
+  let plan;
+  if (!errors.length) {
+    if (assembly) {
+      try { plan = LabInventory.planAssembly(snapshot.stock, rows, file.boardCount); }
+      catch (error) { messages = [error.message]; }
+    } else {
+      messages = receiptWarnings(rows, route, file);
+    }
+  }
+  const ready = Boolean(rows.length && !messages.length && (!assembly || plan?.ready));
+  const replaces = route === 'import' && snapshot.stock.length;
+  const blocked = assembly && plan && !plan.ready;
+  const nextAction = blocked ? '<p class="alert alert-error" role="alert">Resolve the missing quantities or locations before deducting stock.</p>' : '';
+  target.innerHTML = `
+    ${replaces ? '<p class="alert">Importing this workbook will replace the current inventory. You can undo the import.</p>' : ''}
+    ${errorsList(messages)}${nextAction}
+    ${rows.length ? `<section class="card" aria-labelledby="preview-title"><div class="card-head preview-head"><div><h2 id="preview-title">${assembly ? 'Pick plan' : 'Import preview'}</h2><p>${formatNumber(rows.length)} ${rows.length === 1 ? 'row' : 'rows'} · ${esc(sheet.name)}</p></div>${assembly && plan ? `<span class="assembly-total"><strong>${formatNumber(plan.rows.reduce((sum, line) => sum + line.required, 0))}</strong> units needed</span>` : ''}</div>${assembly ? plan ? assemblyPreview(plan) : '' : receiptPreview(rows, route, file)}</section>` : ''}
+    <div class="form-action-bar"><p class="form-message" id="commit-error" role="alert"></p><button type="button" class="button button-primary" id="commit-upload"${ready && !storageError && !busy ? '' : ' disabled'}>${iconSpan(assembly ? 'download' : 'check')}${UPLOAD[route].action}</button></div>`;
+  document.getElementById('commit-upload').addEventListener('click', (event) => commitUpload(route, file, rows, event.currentTarget));
+}
+
+function inventoryWorkbookRows(stock) {
+  return [
+    ['Part Number', 'Value', 'Type', 'Footprint', 'QTY', 'Drawer', 'Starting Position', 'Places Used', 'Description', 'Manufacturer', 'Supplier', 'Supplier Part Number', 'Notes'],
+    ...stock.map((lot) => [lot.mpn, lot.value, lot.type, lot.footprint, lot.qty, lot.drawer, lot.slot ?? '', lot.span, lot.description, lot.manufacturer, lot.supplier, lot.supplierPartNumber, lot.notes])
+  ];
+}
+
+function assemblyWorkbook(plan, boardCount, stock) {
+  const rows = [['References', 'Part Number', 'Type', 'Value', 'Footprint', 'Boards', 'Qty per Board', 'Total Needed for BOM Line', 'Drawer', 'First Place', 'Last Place', 'Qty to Pick', 'BOM Row', 'Supplier Part Number']];
+  const lots = new Map(stock.map((lot) => [lot.id, lot]));
+  for (const line of plan.rows) {
+    for (const allocation of line.allocations) {
+      const lot = lots.get(allocation.lotId);
+      rows.push([line.reference, lot.mpn || line.mpn, lot.type || line.type, lot.value || line.value, lot.footprint || line.footprint, Number(boardCount), line.perBoard, line.required, allocation.drawer, allocation.slot, allocation.slot + allocation.span - 1, allocation.qty, line.sourceRow, lot.supplierPartNumber || line.supplierPartNumber]);
+    }
+  }
+  return LabSheets.workbook([{ name: 'Pick List', rows }, { name: 'Components', rows: inventoryWorkbookRows(stock) }]);
+}
+
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function commitUpload(route, file, rows, button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  const boardCount = file.boardCount;
+  const ticket = file.ticket;
+  const labels = { import: 'importing inventory', bill: 'adding a bill', assembly: 'assembling boards' };
+  const nextRows = receiptRows(rows, route, file);
+  try {
+    const result = await changeStock(labels[route], (stock) => {
+      if (route === 'assembly') {
+        const updated = LabInventory.applyAssembly(stock, rows, boardCount);
+        return { stock: updated.stock, blob: assemblyWorkbook(updated.plan, boardCount, updated.stock) };
+      }
+      return { stock: LabInventory.add(route === 'import' ? [] : stock, nextRows, { mode: UPLOAD[route].mode }) };
+    });
+    const sameUpload = uploads.get(route) === file && file.ticket === ticket;
+    if (sameUpload) uploads.delete(route);
+    if (route === 'assembly') {
+      lastAssembly = { boards: boardCount, blob: result.blob };
+      download(result.blob, 'Assembly_Pick_List.xlsx');
+      toast(`Stock deducted for ${formatNumber(boardCount)} ${Number(boardCount) === 1 ? 'board' : 'boards'}.`);
+    } else {
+      toast(route === 'import' ? `Imported ${formatNumber(rows.length)} component rows.` : `Added ${formatNumber(rows.length)} bill ${rows.length === 1 ? 'line' : 'lines'}.`);
+    }
+    if (page === route && route === 'import' && sameUpload) navigate('overview');
+    else if (page === route) render();
+  } catch (error) {
+    if (page !== route) return;
+    renderFilePreview(route);
+    const message = document.getElementById('commit-error');
+    if (message) message.textContent = error.message;
+  }
+}
+
+async function refreshSnapshot() {
+  if (!database || busy) return;
+  try {
+    const stored = await readSnapshot();
+    if (stored.revision <= snapshot.revision || busy) return;
+    snapshot = stored;
+    syncButtons();
+    if (page !== 'component' && !dialog.open) render();
+  } catch (error) {
+    toast('The latest inventory could not be loaded.', true);
+  }
+}
+
+main.addEventListener('click', (event) => {
+  const place = event.target.closest('[data-place]');
+  if (place) {
+    pendingPlace = { drawer, slot: Number(place.dataset.place), span: 1 };
+    previousComponent = null;
+    navigate('component');
+    return;
+  }
+  const action = event.target.closest('[data-stock-action]');
+  if (action) showStockDialog(action.dataset.stockAction, action.dataset.id);
+});
+
+undoButton.addEventListener('click', async () => {
+  try {
+    const result = await changeStock('', null, true);
+    previousComponent = null;
+    lastAssembly = null;
+    toast(`Undid ${result.label}.`);
+    render();
+  } catch (error) {
+    toast(error.message, true);
+    render();
+  }
+});
+
+exportButton.addEventListener('click', () => {
+  try {
+    download(LabSheets.workbook([{ name: 'Components', rows: inventoryWorkbookRows(snapshot.stock) }]), 'Component_Sheet.xlsx');
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+
+menuButton.addEventListener('click', () => {
+  const open = !document.body.classList.contains('menu-open');
+  setMenu(open);
+  if (open) document.querySelector('.nav [aria-current="page"]')?.focus();
+});
+scrim.addEventListener('click', () => { setMenu(false); menuButton.focus(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && document.body.classList.contains('menu-open')) {
+    setMenu(false);
+    menuButton.focus();
+  }
+});
+document.querySelectorAll('.nav [data-page], .brand').forEach((link) => link.addEventListener('click', () => {
+  if (document.body.classList.contains('menu-open')) {
+    setMenu(false);
+    main.focus();
+  }
+}));
+document.querySelector('.skip-link').addEventListener('click', (event) => { event.preventDefault(); main.focus(); });
+window.addEventListener('hashchange', () => {
+  setMenu(false);
+  const oldPage = page;
+  if (oldPage !== currentPage()) {
+    if (oldPage === 'component') previousComponent = null;
+    search = '';
+    window.scrollTo(0, 0);
+  }
+  render();
+  if (oldPage !== page) main.focus();
+});
+window.addEventListener('focus', refreshSnapshot);
+document.querySelectorAll('[data-icon]').forEach((item) => { item.innerHTML = icon(item.dataset.icon); });
+if (location.protocol === 'file:') document.querySelector('.offline-link').hidden = true;
+
+(async function start() {
+  try {
+    database = await openDatabase();
+    snapshot = await readSnapshot();
+    if ('BroadcastChannel' in globalThis) {
+      versionChannel = new BroadcastChannel('lab-stock-changes');
+      versionChannel.onmessage = refreshSnapshot;
+    }
+  } catch (error) {
+    storageError = 'Browser storage is unavailable. Open Lab Stock in a regular browser window to save inventory.';
+    document.body.classList.add('storage-error');
+    document.querySelector('.sidebar-footer span:last-child').textContent = 'Storage unavailable';
+  } finally {
+    booting = false;
+    render();
+  }
+}());
+
+</script>
+</body>
+</html>

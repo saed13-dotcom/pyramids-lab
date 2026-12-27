@@ -1,0 +1,334 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isPrimaryAdminAuth() {
+      return isAuthenticated() &&
+             request.auth.token.email == "wrenad24@gmail.com" &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isBlocked() {
+      return isAuthenticated() &&
+             !isPrimaryAdminAuth() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isBlocked', false) == true;
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && !isBlocked();
+    }
+
+    function isOwner(userId) {
+      return isActiveUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isPrimaryAdminAuth() || (
+        isActiveUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidMessageCreate(data) {
+      return hasOnlyAllowedFields(['text', 'createdBy', 'createdAt', 'threadId', 'attachments', 'parentId', 'pinned', 'reactions', 'mentions', 'read']) &&
+             data.text is string && data.text.size() <= 10000 &&
+             data.createdBy is string && data.createdBy == request.auth.uid &&
+             data.createdAt is string &&
+             data.threadId is string && data.threadId.size() > 0 && data.threadId.size() <= 100 &&
+             (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 10)) &&
+             (!('parentId' in data) || data.parentId is string) &&
+             (!('pinned' in data) || data.pinned is bool) &&
+             (!('reactions' in data) || data.reactions is map) &&
+             (!('mentions' in data) || (data.mentions is list && data.mentions.size() <= 20)) &&
+             (!('read' in data) || data.read is bool);
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInventoryBox(data) {
+      return hasOnlyAllowedFields(['name', 'code', 'description', 'drawer', 'slot', 'span', 'items', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasAll(['name', 'items']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+             (!('code' in data) || (data.code is string && data.code.size() <= 40)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+             (!('drawer' in data) || (data.drawer is string && data.drawer.size() <= 10)) &&
+             (!('slot' in data) || data.slot == null || (data.slot is int && data.slot >= 1 && data.slot <= 4)) &&
+             (!('span' in data) || (data.span is int && data.span >= 1 && data.span <= 4)) &&
+             data.items is list && data.items.size() <= 200 &&
+             (data.items.size() == 0 || data.items[0] is map) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /settings/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isAdmin();
+    }
+
+    match /systemSettings/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isAdmin();
+    }
+
+    match /telegramAuditLogs/{logId} {
+      allow read: if isActiveUser();
+      allow write: if isActiveUser();
+    }
+
+    match /labWebhookAuditLogs/{logId} {
+      allow read: if isActiveUser();
+      allow write: if isActiveUser();
+    }
+
+    match /samples/{sampleId} {
+      allow read: if true;
+      allow write: if isActiveUser();
+    }
+
+    match /reporting/{docId} {
+      // Public read allows external AI assistants, cURL, and reporting dashboards to fetch live summaries
+      // Write allows both server synchronization and authenticated client triggers
+      allow read: if true;
+      allow write: if true;
+    }
+
+    match /users/{userId} {
+      allow read: if true;
+      // Allow admin to pre-create members, or new user to initialize their own complete non-admin, non-blocked profile
+      allow create: if isAdmin() || (
+        isAuthenticated() &&
+        request.auth.uid == userId &&
+        request.resource.data.uid is string &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.email is string &&
+        request.resource.data.email.size() > 0 &&
+        (!('isBlocked' in request.resource.data) || request.resource.data.isBlocked == false) &&
+        (isPrimaryAdminAuth() || !('role' in request.resource.data) || request.resource.data.role != 'admin') &&
+        (isPrimaryAdminAuth() || !('canViewAllReports' in request.resource.data) || request.resource.data.canViewAllReports == false)
+      );
+      // Admins can update any user; active owners can update their own non-privileged fields and backfill missing role/identity once
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'isBlocked',
+          'blockedAt',
+          'blockedBy',
+          'blockedReason',
+          'canViewAllReports'
+        ]) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']) ||
+          (!('role' in resource.data) && request.resource.data.role is string && (isPrimaryAdminAuth() || request.resource.data.role != 'admin'))
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /messages/{messageId} {
+      allow read: if isActiveUser();
+      allow create: if isAdmin() || (isActiveUser() && isValidMessageCreate(request.resource.data));
+      allow update: if isActiveUser() && (
+        // Allow updating 'read' and 'reactions'
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'reactions'])) ||
+        // Allow updating 'pinned' only if Admin or Creator
+        ((isAdmin() || request.auth.uid == resource.data.createdBy) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned'])) ||
+        // Allow updating 'text' and 'editedAt' only if Creator
+        ((request.auth.uid == resource.data.createdBy) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt']))
+      );
+      allow delete: if isActiveUser() && (isAdmin() || request.auth.uid == resource.data.createdBy);
+    }
+
+    match /tasks/{taskId} {
+      allow read: if true;
+      allow create, update: if isActiveUser();
+      // Allow delete if admin or if active user is the assignee or creator
+      allow delete: if isAdmin() || (
+        isActiveUser() && (
+          resource.data.assignedTo == request.auth.uid ||
+          resource.data.createdBy == request.auth.uid
+        )
+      );
+    }
+
+    match /tasks/{taskId}/comments/{commentId} {
+      allow read, create: if isActiveUser();
+      allow update, delete: if isOwner(resource.data.createdBy) || isAdmin();
+    }
+
+    match /files/{fileId} {
+      allow read, create: if isActiveUser();
+      allow update, delete: if isOwner(resource.data.uploadedBy) || isAdmin();
+    }
+
+    match /dailyReports/{reportId} {
+      allow read: if true;
+      allow create: if isAdmin() || isOwner(request.resource.data.uid);
+      allow update: if isActiveUser() && (
+        isOwner(resource.data.uid) ||
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.canViewAllReports == true) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comments', 'replies', 'updatedAt', 'reviewStatus', 'reviewedBy', 'reviewedAt', 'managerScore'])
+      );
+      // Reports are permanent audit records and can never be deleted
+      allow delete: if false;
+    }
+
+    match /projects/{projectId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /pricing/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /productPricings/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /savedExecutiveReports/{docId} {
+      allow read: if isActiveUser();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /weeklyProgress/{docId} {
+      allow read: if isActiveUser();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /phases/{phaseId} {
+      allow read: if true;
+      allow write: if isActiveUser();
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if isActiveUser();
+    }
+
+    match /inventory/{itemId} {
+      allow read: if true;
+      allow write: if isActiveUser();
+    }
+
+    match /inventoryTransactions/{txId} {
+      allow read: if isActiveUser();
+      allow write: if isActiveUser();
+    }
+
+    match /inventoryBoxes/{boxId} {
+      allow list: if isActiveUser();
+      allow get: if isActiveUser() && isValidId(boxId);
+      allow create, update: if isActiveUser() && isValidId(boxId) && isValidInventoryBox(request.resource.data);
+      allow delete: if isActiveUser() && isValidId(boxId);
+    }
+
+    match /boms/{bomId} {
+      allow read: if isActiveUser();
+      allow write: if isActiveUser();
+    }
+
+    match /typing/{typingId} {
+      allow read, write: if isActiveUser();
+    }
+
+    match /stickyNotes/{noteId} {
+      allow read: if isActiveUser() && (resource == null || resource.data.uid == request.auth.uid);
+      allow create: if isAdmin() || isOwner(request.resource.data.uid);
+      allow update, delete: if isOwner(resource.data.uid) || isAdmin();
+    }
+
+    match /activityLogs/{logId} {
+      allow read, create: if isActiveUser();
+      allow update, delete: if isAdmin();
+    }
+
+    match /productPhaseReports/{reportId} {
+      allow read, create: if isActiveUser();
+      allow update: if isActiveUser() && (resource.data.submittedBy == request.auth.uid || isAdmin());
+      allow delete: if false;
+    }
+
+    match /gtm_technicians/{techId} {
+      allow read, write: if isActiveUser();
+    }
+
+    match /gtm_villas/{villaId} {
+      allow read, write: if isActiveUser();
+    }
+
+    match /gtm_pilots/{pilotId} {
+      allow read, write: if isActiveUser();
+    }
+
+    match /gtm_campaigns/{campaignId} {
+      allow read, write: if isActiveUser();
+    }
+
+    match /gtm_phases_state/{phaseId} {
+      allow read, write: if isActiveUser();
+    }
+
+    match /gtm_budgets/{budgetId} {
+      allow read, write: if isActiveUser();
+    }
+
+    match /knowledge_base/{docId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser();
+      allow delete: if isActiveUser();
+    }
+
+    match /reminders/{reminderId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isActiveUser();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser();
+      allow delete: if isActiveUser() && (resource.data.recipientId == request.auth.uid || isAdmin());
+    }
+
+    match /pushSubscriptions/{subId} {
+      allow read, write: if isActiveUser();
+    }
+  }
+}

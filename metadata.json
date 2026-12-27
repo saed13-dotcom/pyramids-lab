@@ -1,0 +1,6 @@
+{
+  "name": "Smart Pyramids Lab",
+  "description": "Smart Pyramids Lab - R&D Engineering, Hardware Lifecycle & Team Task Tracker",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
