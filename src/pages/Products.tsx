@@ -2,7 +2,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, orderBy, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { Plus, Trash2, Edit2, Package, Layers, X, CheckSquare, Clock, AlertCircle, Database, Image as ImageIcon, Upload, Sparkles, ClipboardList, Calculator } from 'lucide-react';
+import { Plus, Trash2, Edit2, Package, Layers, X, CheckSquare, Clock, AlertCircle, Database, Image as ImageIcon, Upload, Sparkles, ClipboardList, Calculator, ShieldCheck } from 'lucide-react';
 import { uploadToDrive } from '../lib/drive';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppData } from '../contexts/AppDataContext';
@@ -15,8 +15,9 @@ import toast from 'react-hot-toast';
 
 const ProductStageReport = React.lazy(() => import('./ProductStageReport'));
 const ProductPricing = React.lazy(() => import('./ProductPricing'));
+const DvtPilotQcTab = React.lazy(() => import('../components/products/DvtPilotQcTab'));
 
-type ProductsHubTab = 'catalog' | 'stages' | 'pricing';
+type ProductsHubTab = 'catalog' | 'stages' | 'qc' | 'pricing';
 
 export default function Products() {
   const { products, phases, users } = useAppData();
@@ -31,6 +32,7 @@ export default function Products() {
   const defaultTab: ProductsHubTab = canEdit ? 'catalog' : 'stages';
   const resolveTab = (rawTab: string | null): ProductsHubTab => {
     if (rawTab === 'pricing' && isAdmin) return 'pricing';
+    if (rawTab === 'qc') return 'qc';
     if (rawTab === 'stages') return 'stages';
     if (rawTab === 'catalog' && canEdit) return 'catalog';
     return defaultTab;
@@ -638,11 +640,13 @@ export default function Products() {
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
             {activeTab === 'catalog' && 'Products & Phases'}
             {activeTab === 'stages' && 'Product Stage Reports'}
+            {activeTab === 'qc' && 'DVT & Pilot QC Gates'}
             {activeTab === 'pricing' && 'Product Pricing & BOM'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5 font-medium">
             {activeTab === 'catalog' && 'Manage hardware products, development phases, and technical roadmaps.'}
             {activeTab === 'stages' && 'Hardware verification tracking across EVT, DVT, and PVT quality gates.'}
+            {activeTab === 'qc' && '35 hardware/firmware verification gates and 60-unit pilot batch quality log.'}
             {activeTab === 'pricing' && 'BOM breakdown, unit COGS modeling, and wholesale/retail margin engine.'}
           </p>
         </div>
@@ -678,6 +682,20 @@ export default function Products() {
             <ClipboardList className="w-4 h-4 text-emerald-600" />
             <span>Stage Reports (EVT/DVT/PVT)</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'qc'}
+            onClick={() => handleTabChange('qc')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+              activeTab === 'qc'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-[#2098D0]" />
+            <span>DVT &amp; Pilot QC</span>
+          </button>
           {isAdmin && (
             <button
               type="button"
@@ -700,6 +718,12 @@ export default function Products() {
       {activeTab === 'stages' && (
         <Suspense fallback={<div className="py-20 text-center text-xs font-semibold text-slate-500">Loading stage reports...</div>}>
           <ProductStageReport embedded />
+        </Suspense>
+      )}
+
+      {activeTab === 'qc' && (
+        <Suspense fallback={<div className="py-20 text-center text-xs font-semibold text-slate-500">Loading DVT &amp; Pilot QC...</div>}>
+          <DvtPilotQcTab />
         </Suspense>
       )}
 

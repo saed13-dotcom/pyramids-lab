@@ -12,8 +12,9 @@ import {
   TrendingUp, TrendingDown, Sparkles, Activity, CheckSquare, Calendar, 
   ChevronRight, Plus, Rocket, PieChart as PieChartIcon, BarChart2, 
   StickyNote, Target, X, Trash2, Star, MessageSquare, Folder, 
-  ExternalLink, Upload 
+  ExternalLink, Upload, ShieldCheck 
 } from 'lucide-react';
+import { computeDvtSummary, type DvtTestResultEntry } from '../constants/dvtTestCatalog';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -76,6 +77,46 @@ export default function Dashboard() {
   const [isNotesOpen, setIsNotesOpen] = useState(false);
   const [stickyNotes, setStickyNotes] = useState<any[]>([]);
   const [opsTab, setOpsTab] = useState<'activity' | 'blockers'>('activity');
+  const [dvtResults, setDvtResults] = useState<Record<string, DvtTestResultEntry>>({});
+
+  useEffect(() => {
+    if (!profile?.uid || activeTab !== 'overview') return;
+
+    const unsubDvt = onSnapshot(
+      doc(db, 'gtm_budgets', 'spx_dvt_test_gates_v1'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { results?: Record<string, DvtTestResultEntry> };
+          setDvtResults(data?.results || {});
+        } else {
+          setDvtResults({});
+        }
+      },
+      (e) => console.warn('DVT summary listener paused:', (e as any)?.code || e.message)
+    );
+
+    return () => {
+      unsubDvt();
+    };
+  }, [profile?.uid, activeTab]);
+
+  const dvtSummary = useMemo(() => computeDvtSummary(dvtResults), [dvtResults]);
+
+  const { todayReportsCount, activeBlockersCount } = useMemo(() => {
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const weekAgoStr = format(subDays(new Date(), 6), 'yyyy-MM-dd');
+    const noneTokens = new Set(['none', 'n/a', 'na', '-', 'no', 'no blockers', 'لا يوجد', 'لايوجد']);
+    let todayCount = 0;
+    let blockersCount = 0;
+    for (const r of reports || []) {
+      if (r?.date === todayStr) todayCount += 1;
+      if (r?.date >= weekAgoStr && typeof r?.blockers === 'string') {
+        const norm = r.blockers.trim().toLowerCase();
+        if (norm.length > 0 && !noneTokens.has(norm)) blockersCount += 1;
+      }
+    }
+    return { todayReportsCount: todayCount, activeBlockersCount: blockersCount };
+  }, [reports]);
 
   useEffect(() => {
     if (!profile?.uid || activeTab !== 'overview') return;
@@ -532,36 +573,36 @@ export default function Dashboard() {
         <button 
           onClick={() => setActiveTab('overview')}
           className={`pb-3 text-sm font-bold relative transition-all cursor-pointer ${
-            activeTab === 'overview' ? 'text-indigo-600 font-black' : 'text-slate-400 hover:text-slate-600'
+            activeTab === 'overview' ? 'text-[#2098D0] font-black' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
           Overview Dashboard
           {activeTab === 'overview' && (
-            <motion.div layoutId="activeDashboardTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-indigo-600 rounded-full" />
+            <motion.div layoutId="activeDashboardTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#2098D0] rounded-full" />
           )}
         </button>
         <button 
           onClick={() => setActiveTab('availability')}
           className={`pb-3 text-sm font-bold relative transition-all cursor-pointer flex items-center gap-1.5 ${
-            activeTab === 'availability' ? 'text-indigo-600 font-black' : 'text-slate-400 hover:text-slate-600'
+            activeTab === 'availability' ? 'text-[#2098D0] font-black' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
-          <Users className="w-4 h-4 text-indigo-500" />
+          <Users className="w-4 h-4 text-[#2098D0]" />
           <span>Team Availability</span>
           {activeTab === 'availability' && (
-            <motion.div layoutId="activeDashboardTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-indigo-600 rounded-full" />
+            <motion.div layoutId="activeDashboardTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#2098D0] rounded-full" />
           )}
         </button>
         <button 
           onClick={() => setActiveTab('calendar')}
           className={`pb-3 text-sm font-bold relative transition-all cursor-pointer flex items-center gap-1.5 ${
-            activeTab === 'calendar' ? 'text-indigo-600 font-black' : 'text-slate-400 hover:text-slate-600'
+            activeTab === 'calendar' ? 'text-[#2098D0] font-black' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
-          <Calendar className="w-4 h-4 text-indigo-500" />
+          <Calendar className="w-4 h-4 text-[#2098D0]" />
           <span>Project Calendar</span>
           {activeTab === 'calendar' && (
-            <motion.div layoutId="activeDashboardTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-indigo-600 rounded-full" />
+            <motion.div layoutId="activeDashboardTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#2098D0] rounded-full" />
           )}
         </button>
       </div>
@@ -569,6 +610,60 @@ export default function Dashboard() {
       {/* Main Content */}
       {activeTab === 'overview' ? (
         <>
+          {/* SPX Engineering Readiness Banner */}
+          <motion.section
+            variants={item}
+            className="bg-[#0B1220] text-white rounded-2xl p-5 border border-slate-800 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+          >
+            <div className="space-y-2 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2098D0]/15 border border-[#2098D0]/40 text-[#5CC2F2] text-[10px] font-bold uppercase tracking-wider">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  SPX Pilot Readiness
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                    dvtSummary.p0Open === 0
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                  }`}
+                >
+                  {dvtSummary.p0Open === 0 ? 'PILOT GO' : `HOLD — ${dvtSummary.p0Open} P0 Open`}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="flex-1 max-w-xs h-2 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#2098D0] rounded-full transition-all duration-300"
+                    style={{ width: `${dvtSummary.passRate}%` }}
+                  />
+                </div>
+                <span className="text-xs font-bold text-slate-200 whitespace-nowrap">
+                  {dvtSummary.passed}/{dvtSummary.total} DVT Gates Passed ({dvtSummary.passRate}%)
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300">
+                Today&apos;s Reports: <span className="text-white font-extrabold">{todayReportsCount}</span>
+              </div>
+              <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300">
+                Recent Blockers:{' '}
+                <span className={activeBlockersCount > 0 ? 'text-rose-400 font-extrabold' : 'text-emerald-400 font-extrabold'}>
+                  {activeBlockersCount}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/products?tab=qc')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#2098D0] hover:bg-[#1b84b6] text-white transition-colors cursor-pointer"
+              >
+                <span>Open DVT &amp; Pilot QC</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </motion.section>
           {/* Top Value Cards (With Deltas) */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
             {topStats.map((stat, idx) => (

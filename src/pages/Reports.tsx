@@ -35,6 +35,21 @@ const ReportsSystemCharts = React.lazy(() => import('../components/reports/Repor
 
 type ReportsHubTab = 'daily' | 'deliverables' | 'weekly' | 'system';
 
+const PRODUCT_TRACK_OPTIONS = [
+  'SPX Smart Switch',
+  'SPX Home',
+  'SPX Core',
+  'SPX IR Controller',
+  'Mobile App & Cloud',
+  'General / Operations',
+];
+
+const hasRealBlocker = (val?: unknown): boolean => {
+  if (typeof val !== 'string') return false;
+  const t = val.trim().toLowerCase();
+  return t.length > 0 && !['none', 'n/a', 'na', '-', 'no', 'no blockers', 'لا يوجد', 'لايوجد'].includes(t);
+};
+
 export default function Reports() {
   const { profile, isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -138,6 +153,8 @@ export default function Reports() {
 
   const [newReport, setNewReport] = useState({
     date: format(new Date(), 'yyyy-MM-dd'),
+    productTag: '',
+    revisionRef: '',
     hoursWorked: 8,
     checkIn: '09:00',
     checkOut: '17:00',
@@ -379,6 +396,8 @@ export default function Reports() {
 
       setNewReport({
         date: format(new Date(), 'yyyy-MM-dd'),
+        productTag: '',
+        revisionRef: '',
         hoursWorked: 8,
         checkIn: '09:00',
         checkOut: '17:00',
@@ -563,9 +582,7 @@ export default function Reports() {
   const sevenDaysAgoKey = useMemo(() => format(subDays(new Date(), 6), 'yyyy-MM-dd'), []);
 
   const { blockersCount, missingTodayUsers } = useMemo(() => {
-    const bCount = reports.filter(
-      (r) => typeof r?.blockers === 'string' && r.blockers.trim().length > 0
-    ).length;
+    const bCount = reports.filter((r) => hasRealBlocker(r?.blockers)).length;
 
     const submittedTodayIds = new Set<string>();
     for (const r of reports) {
@@ -602,7 +619,7 @@ export default function Reports() {
         const status = report.reviewStatus || 'Pending';
         if (status !== filterStatus) return false;
       }
-      if (filterBlockersOnly && !(typeof report.blockers === 'string' && report.blockers.trim().length > 0)) {
+      if (filterBlockersOnly && !hasRealBlocker(report?.blockers)) {
         return false;
       }
       return true;
@@ -2075,6 +2092,39 @@ Please structure and format the report beautifully using Markdown syntax so it i
                 />
               </div>
 
+              {/* Product Track & Git/PCB Revision */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Product / Track
+                  </label>
+                  <select
+                    className="block w-full text-slate-800 text-xs font-semibold border border-slate-250 rounded-xl p-2.5 bg-white focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-all"
+                    value={newReport.productTag}
+                    onChange={(e) => setNewReport({ ...newReport, productTag: e.target.value })}
+                  >
+                    <option value="">Select Product / Track</option>
+                    {PRODUCT_TRACK_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Git Commit / PCB Rev
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. a03a3dc or PCB v2.1"
+                    className="block w-full text-slate-800 text-xs font-mono border border-slate-250 rounded-xl p-2.5 bg-white focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-all"
+                    value={newReport.revisionRef}
+                    onChange={(e) => setNewReport({ ...newReport, revisionRef: e.target.value })}
+                  />
+                </div>
+              </div>
+
               {/* Check-In & Check-Out Inputs */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
@@ -2496,6 +2546,8 @@ Please structure and format the report beautifully using Markdown syntax so it i
                       setEditingReportId(null);
                       setNewReport({
                         date: format(new Date(), 'yyyy-MM-dd'),
+                        productTag: '',
+                        revisionRef: '',
                         hoursWorked: 8,
                         checkIn: '09:00',
                         checkOut: '17:00',
@@ -2812,6 +2864,16 @@ Please structure and format the report beautifully using Markdown syntax so it i
                                 Former Member
                               </span>
                             )}
+                            {report.productTag && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200">
+                                {report.productTag}
+                              </span>
+                            )}
+                            {report.revisionRef && (
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                                rev: {report.revisionRef}
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-slate-500">
                             <span className="font-semibold">{report.date}</span>
@@ -2938,6 +3000,8 @@ Please structure and format the report beautifully using Markdown syntax so it i
                               setEditingReportId(report.id);
                               setNewReport({
                                 date: report.date || format(new Date(), 'yyyy-MM-dd'),
+                                productTag: report.productTag || '',
+                                revisionRef: report.revisionRef || '',
                                 hoursWorked: report.hoursWorked || 8,
                                 checkIn: report.checkIn || '09:00',
                                 checkOut: report.checkOut || '17:00',
