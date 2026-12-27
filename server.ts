@@ -519,10 +519,15 @@ async function startServer() {
   let inMemoryVaultRefreshToken: string | null = null;
   let inMemoryVaultAdminEmail: string | null = null;
 
+  const DEFAULT_SPX_APP_DRIVE_FOLDER_ID = '1Ge3NcsLFhCi9ZYsE6EaXO5CRKQ2L0u3C';
+
   const getConfiguredDriveRootFolderId = (): string =>
-    (process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || '').trim() || 'root';
+    (process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || '').trim() || DEFAULT_SPX_APP_DRIVE_FOLDER_ID;
 
   const resolveEffectiveFolderId = (folderId?: string | null): string => {
+    if (folderId === 'my-drive') {
+      return 'root';
+    }
     if (!folderId || folderId === 'root') {
       return getConfiguredDriveRootFolderId();
     }
@@ -1028,10 +1033,15 @@ async function startServer() {
         return res.status(401).json({ error: 'Not authenticated' });
       }
 
-      const rawFolderId = (req.query.folderId as string) || 'all';
+      const rawFolderId = (req.query.folderId as string) || 'root';
       const folderId = rawFolderId === 'all' ? 'all' : resolveEffectiveFolderId(rawFolderId);
-      const search = (req.query.search as string) || '';
-      
+      const search = ((req.query.search as string) || '').trim();
+      const pageToken = ((req.query.pageToken as string) || '').trim();
+      const requestedSize = parseInt(String(req.query.pageSize || '100'), 10);
+      const pageSize = Number.isFinite(requestedSize) ? Math.min(Math.max(requestedSize, 1), 100) : 100;
+      const sort = (req.query.sort as string) === 'name' ? 'folder,name' : 'folder,modifiedTime desc';
+      const paginated = req.query.paginated === '1' || req.query.paginated === 'true';
+
       let queryStr = 'trashed = false';
       if (folderId !== 'all') {
         queryStr += ` and '${folderId}' in parents`;
@@ -1042,7 +1052,19 @@ async function startServer() {
         queryStr += ` and name contains '${safeSearch}'`;
       }
 
-      const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(queryStr)}&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,owners,parents)&orderBy=folder,name`;
+      const params = new URLSearchParams({
+        q: queryStr,
+        pageSize: String(pageSize),
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+        fields: 'nextPageToken,files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,owners,parents)',
+        orderBy: sort,
+      });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+
+      const url = `https://www.googleapis.com/drive/v3/files?${params.toString()}`;
 
       const googleRes = await fetch(url, {
         headers: {
@@ -1055,6 +1077,13 @@ async function startServer() {
       }
 
       const data = await googleRes.json();
+      if (paginated) {
+        return res.json({
+          files: data.files || [],
+          nextPageToken: data.nextPageToken || null,
+          folderId,
+        });
+      }
       res.json(data.files || []);
     } catch (error: any) {
       console.error('Drive API Error:', error.message);

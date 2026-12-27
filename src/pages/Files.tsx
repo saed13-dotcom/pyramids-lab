@@ -34,10 +34,13 @@ const item = {
 
 export default function Files() {
   const [files, setFiles] = useState<any[]>([]);
-  const [driveFiles, setDriveFiles] = useState<any[]>([]);
   const { users } = useUsers();
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'app' | 'knowledge' | 'drive'>('app');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<'app' | 'knowledge' | 'drive'>(() => {
+    const t = searchParams.get('tab');
+    return t === 'knowledge' || t === 'drive' ? t : 'app';
+  });
   const {
     isDriveConnected: driveConnected,
     setIsDriveConnected: setDriveConnected,
@@ -55,6 +58,12 @@ export default function Files() {
   const [detailsLoading, setDetailsLoading] = useState(false);
   const { isUploading: uploading, setIsUploading: setUploading } = useFileUpload();
   const { profile, isAdmin, user } = useAuth();
+
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'drive') {
+      setActiveTab('app');
+    }
+  }, [isAdmin, activeTab]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from(e.target.files || []);
@@ -113,7 +122,6 @@ export default function Files() {
   };
 
   // URL State for Filters
-  const [searchParams, setSearchParams] = useSearchParams();
   const searchTerm = searchParams.get('q') || '';
   const [searchInput, setSearchInput] = useState(searchTerm);
 
@@ -163,48 +171,12 @@ export default function Files() {
           { icon: '🎉' }
         );
         await checkDriveStatus();
-        setTimeout(() => {
-          fetchDriveFiles();
-        }, 100);
       }
     } catch (err: any) {
       console.error('Google Drive Auth failed', err);
       toast.error(`Authentication failed: ${err.message}`);
     }
   };
-
-  const fetchDriveFiles = async () => {
-    const headers = await getDriveAuthHeadersAsync();
-
-    try {
-      const res = await fetch('/api/drive/files', { headers });
-      if (!res.ok) {
-        if (res.status === 401) {
-          if (!isPermanent) {
-            clearDriveTokens();
-            setDriveConnected(false);
-          }
-          setDriveFiles([]);
-          return;
-        }
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.error || 'Failed to fetch files');
-      }
-      const files = await res.json();
-      setDriveFiles(Array.isArray(files) ? files : []);
-    } catch (error: any) {
-      if (error.message !== 'Not authenticated') {
-        console.error('Error fetching drive files:', error);
-      }
-      setDriveFiles([]);
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === 'drive' && driveConnected) {
-      fetchDriveFiles();
-    }
-  }, [activeTab, driveConnected]);
 
   const fetchFileDetails = async (fileId: string) => {
     setDetailsLoading(true);
@@ -244,14 +216,6 @@ export default function Files() {
     );
   }, [files, searchTerm]);
 
-  const filteredDriveFiles = useMemo(() => {
-    if (!searchTerm) return driveFiles;
-    const lowerSearch = searchTerm.toLowerCase();
-    return driveFiles.filter(file => 
-      file.name && file.name.toLowerCase().includes(lowerSearch)
-    );
-  }, [driveFiles, searchTerm]);
-
   if (loading) {
     return (
       <div className="flex justify-center items-center h-64">
@@ -273,12 +237,12 @@ export default function Files() {
           <p className="mt-1 text-sm text-slate-500">
             Browse, upload, and share team files across the workspace and shared Google Drive
           </p>
-          {(isPermanent || isCentralized || driveConnected) && (
+          {isAdmin && (isPermanent || isCentralized || driveConnected) && (
             <div className="mt-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
               <Cloud className="w-3 h-3 mr-1.5" />
               {isPermanent
-                ? `Always-On Shared Drive Active${adminEmail ? ` (${adminEmail})` : ''}`
-                : `Shared Team Drive Active${adminEmail ? ` (${adminEmail})` : ''}`}
+                ? `Admin Drive Vault 24/7${adminEmail ? ` (${adminEmail})` : ''}`
+                : `Shared Drive Active${adminEmail ? ` (${adminEmail})` : ''}`}
             </div>
           )}
         </motion.div>
@@ -335,17 +299,22 @@ export default function Files() {
             </span>
           </button>
 
-          <button
-            onClick={() => setActiveTab('drive')}
-            className={`${activeTab === 'drive' ? 'border-primary text-primary' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'} whitespace-nowrap py-4 px-1 border-b-2 font-semibold text-sm transition-all duration-200 flex items-center gap-2`}
-          >
-            <Cloud className="w-4 h-4" />
-            <span>Google Drive</span>
-            <span
-              className={`w-2 h-2 rounded-full ${driveConnected ? 'bg-emerald-500' : 'bg-amber-400'}`}
-              title={driveConnected ? 'Shared Google Drive connected' : 'Awaiting Drive connection'}
-            />
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => setActiveTab('drive')}
+              className={`${activeTab === 'drive' ? 'border-primary text-primary' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'} whitespace-nowrap py-4 px-1 border-b-2 font-semibold text-sm transition-all duration-200 flex items-center gap-2`}
+            >
+              <Cloud className="w-4 h-4" />
+              <span>Google Drive</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#0B1220] text-[#5CC2F2]">
+                Admin
+              </span>
+              <span
+                className={`w-2 h-2 rounded-full ${driveConnected ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                title={driveConnected ? 'Admin Google Drive connected' : 'Awaiting Drive connection'}
+              />
+            </button>
+          )}
         </nav>
       </motion.div>
 
@@ -456,6 +425,8 @@ export default function Files() {
             rootFolderId={rootFolderId}
             oauthClientConfigured={oauthClientConfigured}
             expectedCallbackUrl={expectedCallbackUrl}
+            appFiles={files}
+            resolveUploaderName={getUserName}
           />
         </motion.div>
       )}
