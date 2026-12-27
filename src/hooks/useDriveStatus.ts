@@ -1,7 +1,10 @@
 import { useState, useCallback, useEffect } from 'react';
+import { auth } from '../firebase';
 import {
+  clearDriveTokens,
   DRIVE_AUTH_EXPIRED_EVENT,
   DRIVE_AUTH_UPDATED_EVENT,
+  getDriveAuthHeadersAsync,
   getValidDriveTokens,
 } from '../lib/googleAuth';
 
@@ -15,6 +18,8 @@ export interface DriveStatusState {
   authMode: DriveAuthMode;
   adminEmail: string | null;
   rootFolderId: string;
+  oauthClientConfigured: boolean;
+  expectedCallbackUrl: string;
   checkDriveStatus: () => Promise<boolean>;
 }
 
@@ -29,21 +34,31 @@ export function useDriveStatus(autoCheck = true): DriveStatusState {
   const [authMode, setAuthMode] = useState<DriveAuthMode>('none');
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [rootFolderId, setRootFolderId] = useState<string>('root');
+  const [oauthClientConfigured, setOauthClientConfigured] = useState<boolean>(false);
+  const [expectedCallbackUrl, setExpectedCallbackUrl] = useState<string>('');
 
   const checkDriveStatus = useCallback(async (): Promise<boolean> => {
     const validLocalTokens = getValidDriveTokens();
     const hasLocalToken = Boolean(validLocalTokens?.access_token);
 
     try {
-      const res = await fetch('/api/drive/status', { credentials: 'include' });
+      const headers = await getDriveAuthHeadersAsync();
+      const res = await fetch('/api/drive/status', { credentials: 'include', headers });
       const contentType = res.headers.get('content-type') || '';
       if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
         const serverConnected = Boolean(data.connected);
-        const connected = serverConnected || hasLocalToken;
+        const permanent = Boolean(data.isPermanent);
+        if (permanent) {
+          // Never let a stale 1h client token shadow the always-on server vault
+          clearDriveTokens(false);
+        }
+        const connected = serverConnected || (!permanent && hasLocalToken);
         setIsDriveConnected(connected);
-        setIsCentralized(Boolean(data.isCentralized) || (hasLocalToken && Boolean(data.adminEmail)));
-        setIsPermanent(Boolean(data.isPermanent));
+        setIsCentralized(Boolean(data.isCentralized) || (!permanent && hasLocalToken && Boolean(data.adminEmail)));
+        setIsPermanent(permanent);
+        setOauthClientConfigured(Boolean(data.oauthClientConfigured));
+        setExpectedCallbackUrl(data.expectedCallbackUrl || '');
         setAuthMode(
           serverConnected
             ? (data.authMode as DriveAuthMode) || 'centralized_session'
@@ -66,8 +81,18 @@ export function useDriveStatus(autoCheck = true): DriveStatusState {
 
   useEffect(() => {
     if (autoCheck) {
-      checkDriveStatus();
+      void checkDriveStatus();
     }
+  }, [autoCheck, checkDriveStatus]);
+
+  useEffect(() => {
+    if (!autoCheck) return;
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      if (user) {
+        void checkDriveStatus();
+      }
+    });
+    return () => unsubscribe();
   }, [autoCheck, checkDriveStatus]);
 
   useEffect(() => {
@@ -98,6 +123,8 @@ export function useDriveStatus(autoCheck = true): DriveStatusState {
     authMode,
     adminEmail,
     rootFolderId,
+    oauthClientConfigured,
+    expectedCallbackUrl,
     checkDriveStatus,
   };
 }

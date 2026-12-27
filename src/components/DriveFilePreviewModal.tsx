@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { formatFileSize as formatBytes } from '../lib/fileIcons';
-import { clearDriveTokens, getDriveAuthHeaders } from '../lib/googleAuth';
+import { clearDriveTokens, getDriveAuthHeadersAsync } from '../lib/googleAuth';
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import { ModalShell } from './ui/ModalShell';
 
@@ -78,7 +78,7 @@ export default function DriveFilePreviewModal({
     setTextLoading(true);
     setTextError(null);
     try {
-      const headers = getDriveAuthHeaders();
+      const headers = await getDriveAuthHeadersAsync();
 
       const res = await fetch(`/api/drive/files/${fileId}/content`, { headers });
       if (res.status === 401) {

@@ -4,7 +4,12 @@ import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, where } fr
 import { auth, db } from '../firebase';
 import { isPrimaryAdmin } from '../constants/auth';
 import { extractFirestoreErrorMeta, logFirestoreEvent, recordCollectionState } from '../lib/firestoreDiagnostics';
-import { clearDriveTokens, isStoredTokenExpired, setStoredDriveTokens } from '../lib/googleAuth';
+import {
+  clearDriveTokens,
+  DRIVE_AUTH_UPDATED_EVENT,
+  isStoredTokenExpired,
+  setStoredDriveTokens,
+} from '../lib/googleAuth';
 import { looksLikeRawUid } from '../utils/userHelpers';
 
 export type Role = 'admin' | 'hardware' | 'firmware' | 'cloud' | 'engineer' | 'designer';
@@ -207,15 +212,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Start watching for drive configs
         unsubscribeDrive = onSnapshot(doc(db, 'settings', 'drive'), (docSnap) => {
           if (docSnap.exists()) {
-             const data = docSnap.data();
-             if (data.tokens) {
-                if (!isStoredTokenExpired(data.tokens, data.updatedAt)) {
-                  setStoredDriveTokens(data.tokens, data.updatedAt);
-                } else {
-                  // Do not hydrate stale/expired OAuth tokens from Firestore
-                  clearDriveTokens(false);
-                }
-             }
+            const data = docSnap.data();
+            if (data.isPermanentVault && data.encryptedRefreshToken) {
+              // Server handles encrypted refresh_token vault 24/7 via Firebase ID token
+              clearDriveTokens(false);
+              window.dispatchEvent(new CustomEvent(DRIVE_AUTH_UPDATED_EVENT));
+            } else if (data.tokens) {
+              if (!isStoredTokenExpired(data.tokens, data.updatedAt)) {
+                setStoredDriveTokens(data.tokens, data.updatedAt);
+              } else {
+                // Do not hydrate stale/expired OAuth tokens from Firestore
+                clearDriveTokens(false);
+              }
+            }
           }
           recordCollectionState('settings/drive', 'live', { docCount: docSnap.exists() ? 1 : 0, source: 'AuthContext' });
         }, (err) => {

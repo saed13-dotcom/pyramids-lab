@@ -10,7 +10,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { generateDailyReportPDF } from '../lib/pdfGenerator';
 import { ensureProjectFolder, uploadToDrive, createDriveFolder } from '../lib/drive';
-import { clearDriveTokens, getDriveAuthHeaders } from '../lib/googleAuth';
+import { clearDriveTokens, getDriveAuthHeadersAsync } from '../lib/googleAuth';
 import { getFileTypeConfig, formatFileSize as formatBytes } from '../lib/fileIcons';
 import { useDailyReports } from '../contexts/AppDataContext';
 import { useFileUpload } from '../hooks/useFileUpload';
@@ -32,6 +32,8 @@ interface DriveExplorerProps {
   isAdmin?: boolean;
   adminEmail?: string | null;
   rootFolderId?: string;
+  oauthClientConfigured?: boolean;
+  expectedCallbackUrl?: string;
 }
 
 export default function DriveExplorer({
@@ -43,7 +45,10 @@ export default function DriveExplorer({
   isAdmin = true,
   adminEmail,
   rootFolderId = 'root',
+  oauthClientConfigured = false,
+  expectedCallbackUrl = '',
 }: DriveExplorerProps) {
+  const [copiedCallback, setCopiedCallback] = useState(false);
   const rootLabel = rootFolderId && rootFolderId !== 'root' ? 'Shared Lab Drive' : 'My Drive';
   // Folder Navigation State
   const [currentFolder, setCurrentFolder] = useState<BreadcrumbItem>({ id: rootFolderId || 'root', name: rootLabel });
@@ -90,7 +95,7 @@ export default function DriveExplorer({
     if (!driveConnected) return;
     setLoading(true);
     try {
-      const headers = getDriveAuthHeaders();
+      const headers = await getDriveAuthHeadersAsync();
       const accessToken = headers['x-access-token'];
 
       // Prefer direct browser call to Google Drive when a valid client token exists (unless using permanent server SA/refresh token)
@@ -223,7 +228,7 @@ export default function DriveExplorer({
     if (!confirm(`Are you sure you want to delete "${name}" from Google Drive?`)) return;
 
     try {
-      const headers = getDriveAuthHeaders();
+      const headers = await getDriveAuthHeadersAsync();
 
       const res = await fetch(`/api/upload/${fileId}`, {
         method: 'DELETE',
@@ -381,7 +386,9 @@ export default function DriveExplorer({
               className="inline-flex items-center px-6 py-3 border border-transparent text-sm font-bold rounded-xl shadow-md text-white bg-primary hover:bg-primary-dark focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-all duration-200 cursor-pointer"
             >
               <Cloud className="h-4 w-4 mr-2" />
-              Connect Shared Google Drive
+              {oauthClientConfigured
+                ? 'Connect Google Drive Permanently (24/7)'
+                : 'Connect Shared Google Drive'}
             </button>
           ) : (
             <button
@@ -402,14 +409,44 @@ export default function DriveExplorer({
         </div>
 
         {isAdmin && (
-          <div className="mt-6 max-w-xl mx-auto rounded-xl bg-slate-50 border border-slate-200/80 p-4 text-left text-xs text-slate-600 space-y-1.5">
-            <p className="font-bold text-slate-800">Want Google Drive to stay connected 24/7 with zero re-login?</p>
-            <p>
-              Standard browser Google sign-in tokens expire after 1 hour. To keep the shared lab Drive connected permanently for all team members, configure either{' '}
-              <span className="font-mono font-semibold text-slate-800">GOOGLE_SERVICE_ACCOUNT_JSON</span> (+{' '}
-              <span className="font-mono font-semibold text-slate-800">GOOGLE_DRIVE_ROOT_FOLDER_ID</span>) or{' '}
-              <span className="font-mono font-semibold text-slate-800">GOOGLE_DRIVE_REFRESH_TOKEN</span> in your server environment variables.
-            </p>
+          <div className="mt-6 max-w-xl mx-auto rounded-xl bg-slate-50 border border-slate-200/80 p-4 text-left text-xs text-slate-600 space-y-2">
+            {oauthClientConfigured ? (
+              <>
+                <p className="font-bold text-emerald-700">Permanent 24/7 OAuth is ready to link (one-time sign-in).</p>
+                <p>
+                  Click the button above once to authorize offline access. Tokens renew automatically forever and survive server redeploys. If Google shows <span className="font-mono font-semibold">redirect_uri_mismatch</span>, add this exact Authorized Redirect URI in Google Cloud Console:
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-bold text-slate-800">Want Google Drive to stay connected 24/7 with zero re-login?</p>
+                <p>
+                  Standard browser Google sign-in tokens expire after 1 hour. Add{' '}
+                  <span className="font-mono font-semibold text-slate-800">GOOGLE_DRIVE_CLIENT_ID</span> and{' '}
+                  <span className="font-mono font-semibold text-slate-800">GOOGLE_DRIVE_CLIENT_SECRET</span> in your server environment variables (and authorize the redirect URI below in Google Cloud Console) for permanent 24/7 linkage.
+                </p>
+              </>
+            )}
+            {expectedCallbackUrl && (
+              <div className="flex items-center gap-2 pt-1">
+                <code className="flex-1 truncate rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 font-mono text-[11px] text-slate-800">
+                  {expectedCallbackUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(expectedCallbackUrl).then(() => {
+                      setCopiedCallback(true);
+                      toast.success('Redirect URI copied!');
+                      setTimeout(() => setCopiedCallback(false), 2000);
+                    }).catch(() => {});
+                  }}
+                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-bold text-[11px] text-slate-700 cursor-pointer"
+                >
+                  {copiedCallback ? 'Copied' : 'Copy URI'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -454,11 +491,15 @@ export default function DriveExplorer({
             {isAdmin && !isPermanent && (
               <button
                 onClick={onConnectDrive}
-                title="Refresh shared Google Drive connection for all team members"
+                title={
+                  oauthClientConfigured
+                    ? 'Upgrade to permanent 24/7 Google Drive linkage (one-time sign-in)'
+                    : 'Refresh shared Google Drive connection for all team members'
+                }
                 className="inline-flex items-center px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-sm transition-all duration-200 cursor-pointer"
               >
                 <Cloud className={`h-4 w-4 mr-1.5 ${driveConnected ? 'text-primary' : 'text-amber-500'}`} />
-                Reconnect Drive
+                {oauthClientConfigured ? 'Link Permanently (24/7)' : 'Reconnect Drive'}
               </button>
             )}
             <button
@@ -566,15 +607,17 @@ export default function DriveExplorer({
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin text-primary' : ''}`} />
             </button>
 
-            {/* Reconnect Google Drive Button */}
-            <button
-              onClick={onConnectDrive}
-              className="inline-flex items-center px-3 py-1.5 text-xs font-bold rounded-xl border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary shadow-xs transition-colors"
-              title="Reconnect Google Drive Account"
-            >
-              <Cloud className="h-3.5 w-3.5 mr-1.5" />
-              Reconnect Drive
-            </button>
+            {/* Reconnect Google Drive Button (hidden when permanent 24/7 vault is active or non-admin) */}
+            {isAdmin && !isPermanent && (
+              <button
+                onClick={onConnectDrive}
+                className="inline-flex items-center px-3 py-1.5 text-xs font-bold rounded-xl border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary shadow-xs transition-colors"
+                title={oauthClientConfigured ? 'Link Google Drive permanently (24/7)' : 'Reconnect Google Drive Account'}
+              >
+                <Cloud className="h-3.5 w-3.5 mr-1.5" />
+                {oauthClientConfigured ? 'Link 24/7' : 'Reconnect Drive'}
+              </button>
+            )}
 
             {/* New Folder Button */}
             <button

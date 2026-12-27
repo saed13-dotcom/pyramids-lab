@@ -11,6 +11,7 @@ import { cn } from '../lib/utils';
 import { playNotificationSound, playTaskSound } from '../lib/sound';
 import toast from 'react-hot-toast';
 import { connectGoogleWorkspace } from '../lib/googleAuth';
+import { useDriveStatus } from '../hooks/useDriveStatus';
 import { isPrimaryAdmin } from '../constants/auth';
 import ErrorBoundary from './ErrorBoundary';
 import { recordCollectionState } from '../lib/firestoreDiagnostics';
@@ -56,6 +57,7 @@ function urlBase64ToUint8Array(base64String: string) {
 
 export default function Layout() {
   const { user, profile, isAdmin, isHardware, logout } = useAuth();
+  const { isPermanent: isDrivePermanent, checkDriveStatus } = useDriveStatus();
   const { tasks: appTasks, dailyReports: appDailyReports, connectionStatus, retryConnection } = useAppData();
   const rawUid = profile?.uid || user?.uid;
   const activeUid = typeof rawUid === 'string' && rawUid.trim().length > 0 ? rawUid.trim() : null;
@@ -263,7 +265,13 @@ export default function Layout() {
     try {
       const result = await connectGoogleWorkspace({ isAdmin: true });
       if (result.connected) {
-        toast('Google Drive connected successfully for all users!', { icon: '✅' });
+        await checkDriveStatus();
+        toast(
+          result.permanent
+            ? 'Google Drive linked permanently (24/7) for all users!'
+            : 'Google Drive connected successfully for all users!',
+          { icon: '✅' }
+        );
       }
     } catch (e) {
       console.error(e);
@@ -494,16 +502,22 @@ export default function Layout() {
 
             {/* Centralized Drive note for admin */}
             {isPrimaryAdmin(profile?.email) && (
-              <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
                 <span className="text-[9px] text-slate-400 font-medium truncate max-w-[120px]">
                   Drive: {profile.email}
                 </span>
-                <button 
-                  onClick={handleReconnectDrive}
-                  className="text-[9px] font-bold text-[#38BDF8] hover:text-sky-300 hover:underline cursor-pointer"
-                >
-                  Sync
-                </button>
+                {isDrivePermanent ? (
+                  <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    24/7 Linked
+                  </span>
+                ) : (
+                  <button 
+                    onClick={handleReconnectDrive}
+                    className="shrink-0 text-[9px] font-bold text-[#38BDF8] hover:text-sky-300 hover:underline cursor-pointer"
+                  >
+                    Connect
+                  </button>
+                )}
               </div>
             )}
 

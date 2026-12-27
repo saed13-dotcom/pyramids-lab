@@ -7,6 +7,7 @@ import { google } from "googleapis";
 import { Readable } from "stream";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import cookieParser from "cookie-parser";
 import session from "express-session";
 import cors from "cors";
@@ -239,8 +240,12 @@ function isServerTokenExpired(tokens: any, updatedAt?: string | number | null): 
 function clearStaleCentralizedTokens(failedToken?: string | null) {
   try {
     if (!fs.existsSync(ADMIN_TOKENS_PATH)) return;
+    const cached = JSON.parse(fs.readFileSync(ADMIN_TOKENS_PATH, 'utf-8'));
+    // Never wipe a persistent refresh-token vault file on a single short-lived access token 401
+    if (cached?.encryptedRefreshToken || cached?.refresh_token) {
+      return;
+    }
     if (failedToken) {
-      const cached = JSON.parse(fs.readFileSync(ADMIN_TOKENS_PATH, 'utf-8'));
       const cachedToken = getAccessTokenString(cached);
       if (cachedToken && cachedToken !== failedToken) {
         return;
@@ -398,14 +403,64 @@ async function startServer() {
     credentials: true
   }));
 
-  const getOAuth2Client = () => {
+  const getDriveVaultKey = (): Buffer | null => {
+    const secret = (process.env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
+    if (!secret) return null;
+    return crypto.scryptSync(secret, 'spx-lab-drive-vault-v1', 32);
+  };
+
+  const encryptDriveVaultToken = (plainRefreshToken: string): string | null => {
+    const key = getDriveVaultKey();
+    if (!key || !plainRefreshToken) return null;
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(plainRefreshToken, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('base64')}.${tag.toString('base64')}.${encrypted.toString('base64')}`;
+  };
+
+  const decryptDriveVaultToken = (payload?: string | null): string | null => {
+    const key = getDriveVaultKey();
+    if (!key || !payload || typeof payload !== 'string') return null;
+    const parts = payload.split('.');
+    if (parts.length !== 3) return null;
+    try {
+      const iv = Buffer.from(parts[0], 'base64');
+      const tag = Buffer.from(parts[1], 'base64');
+      const ciphertext = Buffer.from(parts[2], 'base64');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+      return decrypted.toString('utf8');
+    } catch {
+      return null;
+    }
+  };
+
+  const resolveDriveOAuthCallbackUrl = (req?: express.Request): string => {
+    const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (configured) {
+      return `${configured}/auth/google-drive/callback`;
+    }
+    if (req) {
+      const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim();
+      const proto = forwardedProto || req.protocol || 'https';
+      const host = req.get('host');
+      if (host) {
+        return `${proto}://${host}/auth/google-drive/callback`;
+      }
+    }
+    return `http://localhost:${PORT}/auth/google-drive/callback`;
+  };
+
+  const getOAuth2Client = (req?: express.Request) => {
     if (!process.env.GOOGLE_DRIVE_CLIENT_ID || !process.env.GOOGLE_DRIVE_CLIENT_SECRET) {
       throw new Error('GOOGLE_DRIVE_CLIENT_ID or GOOGLE_DRIVE_CLIENT_SECRET are not defined in environment variables.');
     }
     return new google.auth.OAuth2(
       process.env.GOOGLE_DRIVE_CLIENT_ID,
       process.env.GOOGLE_DRIVE_CLIENT_SECRET,
-      process.env.APP_URL + '/auth/google-drive/callback'
+      resolveDriveOAuthCallbackUrl(req)
     );
   };
 
@@ -456,10 +511,13 @@ async function startServer() {
   };
 
 
-  // Always-on permanent Google Drive credentials (Service Account or OAuth Refresh Token)
+  // Always-on permanent Google Drive credentials (Service Account or OAuth Refresh Token Vault)
   let cachedServiceAccountAuth: InstanceType<typeof google.auth.GoogleAuth> | null = null;
   let cachedServiceAccountEmail: string | null = null;
   let cachedRefreshOAuthClient: InstanceType<typeof google.auth.OAuth2> | null = null;
+  let cachedRefreshTokenValue: string | null = null;
+  let inMemoryVaultRefreshToken: string | null = null;
+  let inMemoryVaultAdminEmail: string | null = null;
 
   const getConfiguredDriveRootFolderId = (): string =>
     (process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || '').trim() || 'root';
@@ -486,19 +544,97 @@ async function startServer() {
     return null;
   };
 
-  const getPermanentAuthMode = (): 'service_account' | 'refresh_token' | null => {
-    if (parseServiceAccountCredentials()) return 'service_account';
-    if (
-      process.env.GOOGLE_DRIVE_REFRESH_TOKEN &&
-      process.env.GOOGLE_DRIVE_CLIENT_ID &&
-      process.env.GOOGLE_DRIVE_CLIENT_SECRET
-    ) {
-      return 'refresh_token';
+  const loadEncryptedVaultFromFirestoreRest = async (firebaseIdToken?: string): Promise<string | null> => {
+    if (!firebaseIdToken) return null;
+    try {
+      const { projectId, databaseId } = loadFirebaseConfig();
+      if (!projectId || !databaseId) return null;
+      const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents/settings/drive`;
+      const restRes = await fetch(url, {
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      });
+      if (!restRes.ok) return null;
+      const docJson = await restRes.json();
+      const parsed = parseFirestoreFields(docJson.fields || {});
+      if (parsed?.encryptedRefreshToken && typeof parsed.encryptedRefreshToken === 'string') {
+        const decrypted = decryptDriveVaultToken(parsed.encryptedRefreshToken);
+        if (decrypted) {
+          inMemoryVaultRefreshToken = decrypted;
+          inMemoryVaultAdminEmail = typeof parsed.adminEmail === 'string' && parsed.adminEmail ? parsed.adminEmail : PRIMARY_ADMIN_EMAIL;
+          try {
+            fs.writeFileSync(
+              ADMIN_TOKENS_PATH,
+              JSON.stringify({
+                encryptedRefreshToken: parsed.encryptedRefreshToken,
+                adminEmail: inMemoryVaultAdminEmail,
+                updatedAt: parsed.updatedAt || new Date().toISOString(),
+              })
+            );
+          } catch (diskErr: any) {
+            console.warn('Could not cache encrypted Drive vault to disk:', diskErr?.message || diskErr);
+          }
+          return decrypted;
+        }
+      }
+    } catch (err: any) {
+      console.warn('Could not load encrypted Drive vault from Firestore REST:', err?.message || err);
     }
     return null;
   };
 
-  const getPermanentGoogleAccessToken = async (): Promise<string | null> => {
+  const resolvePermanentRefreshToken = async (req?: express.Request): Promise<string | null> => {
+    const envRefresh = (process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
+    if (envRefresh) return envRefresh;
+
+    if (inMemoryVaultRefreshToken) return inMemoryVaultRefreshToken;
+
+    if (fs.existsSync(ADMIN_TOKENS_PATH)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(ADMIN_TOKENS_PATH, 'utf-8'));
+        if (parsed?.refresh_token && typeof parsed.refresh_token === 'string') {
+          inMemoryVaultRefreshToken = parsed.refresh_token.trim();
+          if (typeof parsed.adminEmail === 'string' && parsed.adminEmail) {
+            inMemoryVaultAdminEmail = parsed.adminEmail;
+          }
+          return inMemoryVaultRefreshToken;
+        }
+        if (parsed?.encryptedRefreshToken && typeof parsed.encryptedRefreshToken === 'string') {
+          const decrypted = decryptDriveVaultToken(parsed.encryptedRefreshToken);
+          if (decrypted) {
+            inMemoryVaultRefreshToken = decrypted;
+            if (typeof parsed.adminEmail === 'string' && parsed.adminEmail) {
+              inMemoryVaultAdminEmail = parsed.adminEmail;
+            }
+            return decrypted;
+          }
+        }
+      } catch (err: any) {
+        console.warn('Could not read local Drive vault file:', err?.message || err);
+      }
+    }
+
+    const rawIdToken = req?.headers?.['x-firebase-id-token'];
+    const firebaseIdToken = Array.isArray(rawIdToken) ? rawIdToken[0] : rawIdToken;
+    if (firebaseIdToken) {
+      return await loadEncryptedVaultFromFirestoreRest(firebaseIdToken.trim());
+    }
+
+    return null;
+  };
+
+  const getPermanentAuthMode = async (req?: express.Request): Promise<'service_account' | 'refresh_token' | null> => {
+    if (parseServiceAccountCredentials()) return 'service_account';
+    if (process.env.GOOGLE_DRIVE_CLIENT_ID && process.env.GOOGLE_DRIVE_CLIENT_SECRET) {
+      const refreshToken = await resolvePermanentRefreshToken(req);
+      if (refreshToken) return 'refresh_token';
+    }
+    return null;
+  };
+
+  const getPermanentGoogleAccessToken = async (
+    req?: express.Request,
+    forceRefresh = false
+  ): Promise<string | null> => {
     // 1. Service Account (never expires; auto-mints access tokens 24/7)
     const saCreds = parseServiceAccountCredentials();
     if (saCreds) {
@@ -519,27 +655,28 @@ async function startServer() {
       }
     }
 
-    // 2. Persistent OAuth Refresh Token (keeps shared Google account connected 24/7)
-    if (
-      process.env.GOOGLE_DRIVE_REFRESH_TOKEN &&
-      process.env.GOOGLE_DRIVE_CLIENT_ID &&
-      process.env.GOOGLE_DRIVE_CLIENT_SECRET
-    ) {
-      try {
-        if (!cachedRefreshOAuthClient) {
-          cachedRefreshOAuthClient = new google.auth.OAuth2(
-            process.env.GOOGLE_DRIVE_CLIENT_ID,
-            process.env.GOOGLE_DRIVE_CLIENT_SECRET
-          );
-          cachedRefreshOAuthClient.setCredentials({
-            refresh_token: process.env.GOOGLE_DRIVE_REFRESH_TOKEN.trim(),
-          });
+    // 2. Persistent OAuth Refresh Token Vault (keeps shared Google account connected 24/7)
+    if (process.env.GOOGLE_DRIVE_CLIENT_ID && process.env.GOOGLE_DRIVE_CLIENT_SECRET) {
+      const refreshToken = await resolvePermanentRefreshToken(req);
+      if (refreshToken) {
+        try {
+          if (!cachedRefreshOAuthClient || cachedRefreshTokenValue !== refreshToken || forceRefresh) {
+            cachedRefreshTokenValue = refreshToken;
+            cachedRefreshOAuthClient = new google.auth.OAuth2(
+              process.env.GOOGLE_DRIVE_CLIENT_ID,
+              process.env.GOOGLE_DRIVE_CLIENT_SECRET
+            );
+            cachedRefreshOAuthClient.setCredentials({
+              refresh_token: refreshToken,
+            });
+          }
+          const tokenRes = await cachedRefreshOAuthClient.getAccessToken();
+          const token = typeof tokenRes === 'string' ? tokenRes : tokenRes?.token;
+          if (token) return token;
+        } catch (err: any) {
+          console.warn('Permanent OAuth refresh token failed:', err?.message || err);
+          cachedRefreshOAuthClient = null;
         }
-        const tokenRes = await cachedRefreshOAuthClient.getAccessToken();
-        const token = typeof tokenRes === 'string' ? tokenRes : tokenRes?.token;
-        if (token) return token;
-      } catch (err: any) {
-        console.warn('Permanent OAuth refresh token failed:', err?.message || err);
       }
     }
 
@@ -547,11 +684,11 @@ async function startServer() {
   };
 
   // Shared helper resolving Google OAuth access token:
-  // 1. Always-on permanent server credentials (Service Account or Refresh Token)
+  // 1. Always-on permanent server credentials (Service Account or Refresh Token Vault)
   // 2. Valid client request header token
   // 3. Centralized admin session token (auto-refreshing if it has a refresh_token)
   const resolveGoogleAccessToken = async (req: express.Request): Promise<string | null> => {
-    const permanentToken = await getPermanentGoogleAccessToken();
+    const permanentToken = await getPermanentGoogleAccessToken(req);
     if (permanentToken) return permanentToken;
 
     const headerTokens = parseAuthHeaderTokens(req.headers.authorization, req.headers);
@@ -568,7 +705,7 @@ async function startServer() {
         process.env.GOOGLE_DRIVE_CLIENT_SECRET
       ) {
         try {
-          const oauthClient = getOAuth2Client();
+          const oauthClient = getOAuth2Client(req);
           setupTokenRefresh(oauthClient);
           oauthClient.setCredentials(centralizedTokens);
           const refreshed = await oauthClient.getAccessToken();
@@ -601,8 +738,13 @@ async function startServer() {
       errText.includes('Invalid Credentials');
 
     if (isAuthFailure) {
-      clearStaleCentralizedTokens(usedToken);
-      console.warn(`Google API auth expired (HTTP ${googleRes.status}) — cleared stale token cache; user needs to reconnect Google Workspace.`);
+      if (inMemoryVaultRefreshToken || process.env.GOOGLE_DRIVE_REFRESH_TOKEN || cachedRefreshTokenValue) {
+        cachedRefreshOAuthClient = null;
+        console.warn(`Google API auth refreshed needed (HTTP ${googleRes.status}) — reset OAuth client cache for retry.`);
+      } else {
+        clearStaleCentralizedTokens(usedToken);
+        console.warn(`Google API auth expired (HTTP ${googleRes.status}) — cleared stale token cache; user needs to reconnect Google Workspace.`);
+      }
       return res.status(401).json({
         error: 'Google Workspace session expired. Please reconnect your Google account.',
         isAuthError: true,
@@ -645,11 +787,15 @@ async function startServer() {
   });
 
   app.get('/api/drive/status', async (req, res) => {
-    const permanentMode = getPermanentAuthMode();
+    const permanentMode = await getPermanentAuthMode(req);
     const rootFolderId = getConfiguredDriveRootFolderId();
+    const oauthClientConfigured = Boolean(
+      process.env.GOOGLE_DRIVE_CLIENT_ID && process.env.GOOGLE_DRIVE_CLIENT_SECRET
+    );
+    const expectedCallbackUrl = resolveDriveOAuthCallbackUrl(req);
 
     if (permanentMode) {
-      const token = await getPermanentGoogleAccessToken();
+      const token = await getPermanentGoogleAccessToken(req);
       if (token) {
         return res.json({
           connected: true,
@@ -659,26 +805,26 @@ async function startServer() {
           adminEmail:
             permanentMode === 'service_account'
               ? cachedServiceAccountEmail || PRIMARY_ADMIN_EMAIL
-              : PRIMARY_ADMIN_EMAIL,
+              : inMemoryVaultAdminEmail || PRIMARY_ADMIN_EMAIL,
           rootFolderId,
+          oauthClientConfigured,
+          expectedCallbackUrl,
         });
       }
     }
 
     const tokens = await getCentralizedTokens();
-    const hasRefresh = Boolean(
-      tokens?.refresh_token &&
-      process.env.GOOGLE_DRIVE_CLIENT_ID &&
-      process.env.GOOGLE_DRIVE_CLIENT_SECRET
-    );
+    const hasRefresh = Boolean(tokens?.refresh_token && oauthClientConfigured);
     const centralized = Boolean(tokens && (hasRefresh || !isServerTokenExpired(tokens)));
     res.json({
       connected: centralized,
       isCentralized: centralized,
       isPermanent: hasRefresh,
       authMode: hasRefresh ? 'refresh_token' : centralized ? 'centralized_session' : 'none',
-      adminEmail: centralized ? PRIMARY_ADMIN_EMAIL : null,
+      adminEmail: centralized ? inMemoryVaultAdminEmail || PRIMARY_ADMIN_EMAIL : null,
       rootFolderId,
+      oauthClientConfigured,
+      expectedCallbackUrl,
     });
   });
 
@@ -765,44 +911,113 @@ async function startServer() {
 
   app.get('/api/auth/google-drive', (req, res) => {
     try {
-      const client = getOAuth2Client();
+      const client = getOAuth2Client(req);
+      const redirectUri = resolveDriveOAuthCallbackUrl(req);
       const authUrl = client.generateAuthUrl({
         access_type: 'offline',
+        prompt: 'consent',
+        include_granted_scopes: true,
         scope: [
-          'https://www.googleapis.com/auth/drive.file',
-          'https://www.googleapis.com/auth/drive.readonly'
+          'https://www.googleapis.com/auth/drive',
+          'https://www.googleapis.com/auth/userinfo.email',
         ],
-        prompt: 'consent'
       });
-      res.json({ url: authUrl });
+      res.json({ url: authUrl, redirectUri });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
 
   app.get('/auth/google-drive/callback', async (req, res) => {
-    const { code } = req.query;
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
+    if (oauthError) {
+      return res.status(400).send(`<html><body><p>Google OAuth error: ${oauthError}</p></body></html>`);
+    }
+    if (!code) {
+      return res.status(400).send('<html><body><p>Missing authorization code.</p></body></html>');
+    }
+
     try {
-      const client = getOAuth2Client();
-      const { tokens } = await client.getToken(code as string);
-      // Send tokens to client via postMessage
+      const client = getOAuth2Client(req);
+      const { tokens } = await client.getToken(code);
+
+      let connectedEmail = PRIMARY_ADMIN_EMAIL;
+      if (tokens.access_token) {
+        try {
+          const infoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+            headers: { Authorization: `Bearer ${tokens.access_token}` },
+          });
+          if (infoRes.ok) {
+            const info = await infoRes.json();
+            if (info?.email && typeof info.email === 'string') {
+              connectedEmail = info.email;
+            }
+          }
+        } catch {
+          // best effort email lookup
+        }
+      }
+
+      const refreshToken = tokens.refresh_token || inMemoryVaultRefreshToken || null;
+      let encryptedRefreshToken: string | null = null;
+      if (refreshToken) {
+        inMemoryVaultRefreshToken = refreshToken;
+        inMemoryVaultAdminEmail = connectedEmail;
+        cachedRefreshOAuthClient = null;
+        cachedRefreshTokenValue = null;
+        encryptedRefreshToken = encryptDriveVaultToken(refreshToken);
+
+        try {
+          fs.writeFileSync(
+            ADMIN_TOKENS_PATH,
+            JSON.stringify({
+              encryptedRefreshToken,
+              adminEmail: connectedEmail,
+              updatedAt: new Date().toISOString(),
+            })
+          );
+          console.log(`Permanent Google Drive OAuth refresh vault saved for ${connectedEmail}.`);
+        } catch (diskErr: any) {
+          console.warn('Could not persist encrypted Drive vault to disk:', diskErr?.message || diskErr);
+        }
+      }
+
+      const payload = {
+        type: 'OAUTH_DRIVE_PERMANENT_SUCCESS',
+        permanent: Boolean(encryptedRefreshToken),
+        encryptedRefreshToken,
+        adminEmail: connectedEmail,
+        tokens: {
+          access_token: tokens.access_token || null,
+          expiry_date: tokens.expiry_date || null,
+        },
+      };
+
       res.send(`
         <html>
-          <body>
+          <body style="font-family: system-ui, sans-serif; background:#070D19; color:#fff; display:flex; align-items:center; justify-content:center; height:100vh; margin:0;">
+            <div style="text-align:center; padding:24px;">
+              <h2>${payload.permanent ? 'Google Drive Linked Permanently (24/7)' : 'Google Drive Connected'}</h2>
+              <p style="color:#94a3b8; font-size:14px;">This window will close automatically...</p>
+            </div>
             <script>
-              if (window.opener) {
-                window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', tokens: ${JSON.stringify(tokens)} }, '*');
-                window.close();
-              } else {
-                window.location.href = '/files';
-              }
+              (function() {
+                var data = ${JSON.stringify(payload).replace(/</g, '\\u003c')};
+                if (window.opener) {
+                  window.opener.postMessage(data, window.location.origin);
+                  setTimeout(function() { window.close(); }, 300);
+                } else {
+                  window.location.href = '/files';
+                }
+              })();
             </script>
-            <p>Authentication successful. This window should close automatically.</p>
           </body>
         </html>
       `);
-    } catch (error) {
-      res.status(500).send('Authentication failed');
+    } catch (error: any) {
+      console.error('Permanent Google Drive OAuth callback failed:', error?.message || error);
+      res.status(500).send(`<html><body><p>Authentication failed: ${String(error?.message || 'Unknown error').replace(/</g, '&lt;')}</p></body></html>`);
     }
   });
 
@@ -972,11 +1187,11 @@ async function startServer() {
         name,
         mimeType: 'application/vnd.google-apps.folder'
       };
-      if (parentId && parentId !== 'root') {
-        metadata.parents = [parentId];
+      if (effectiveParentId && effectiveParentId !== 'root') {
+        metadata.parents = [effectiveParentId];
       }
 
-      const createRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink,parents', {
+      const createRes = await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name,mimeType,webViewLink,parents', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${tokenStr}`,

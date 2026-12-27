@@ -1,5 +1,5 @@
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { deleteField, doc, setDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { PRIMARY_ADMIN_EMAIL } from '../constants/auth';
 
@@ -20,10 +20,12 @@ let inMemoryDriveTokens: StoredDriveTokens | null = null;
 export interface ConnectGoogleWorkspaceOptions {
   isAdmin?: boolean;
   fallbackToBackendPopup?: boolean;
+  forceTemporaryPopup?: boolean;
 }
 
 export interface ConnectGoogleWorkspaceResult {
   connected: boolean;
+  permanent?: boolean;
   accessToken?: string;
   userEmail?: string | null;
   usedFallback?: boolean;
@@ -146,13 +148,135 @@ export function getDriveAuthHeaders(extraHeaders?: Record<string, string>): Reco
   return headers;
 }
 
+export async function getDriveAuthHeadersAsync(
+  extraHeaders?: Record<string, string>
+): Promise<Record<string, string>> {
+  const headers = getDriveAuthHeaders(extraHeaders);
+  try {
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      if (idToken) {
+        headers['x-firebase-id-token'] = idToken;
+      }
+    }
+  } catch {
+    // Non-fatal if ID token refresh fails temporarily
+  }
+  return headers;
+}
+
+async function connectPermanentBackendOAuthPopup(
+  isAdmin: boolean
+): Promise<ConnectGoogleWorkspaceResult> {
+  const headers = await getDriveAuthHeadersAsync();
+  const res = await fetch('/api/auth/google-drive', {
+    credentials: 'include',
+    headers,
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson.error || 'Failed to initialize permanent Google Drive OAuth flow.');
+  }
+  const { url } = await res.json();
+  if (!url) {
+    throw new Error('Missing Google OAuth authorization URL.');
+  }
+
+  return await new Promise<ConnectGoogleWorkspaceResult>((resolve, reject) => {
+    const width = 540;
+    const height = 680;
+    const left = Math.max(0, window.screenX + (window.outerWidth - width) / 2);
+    const top = Math.max(0, window.screenY + (window.outerHeight - height) / 2);
+    const popup = window.open(
+      url,
+      'spx-google-drive-permanent-oauth',
+      `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
+    );
+
+    if (!popup) {
+      reject(new Error('Popup was blocked by the browser. Please allow popups and try again.'));
+      return;
+    }
+
+    let settled = false;
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      window.clearInterval(closedTimer);
+    };
+
+    const onMessage = async (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || data.type !== 'OAUTH_DRIVE_PERMANENT_SUCCESS') return;
+      if (settled) return;
+      settled = true;
+      cleanup();
+
+      try {
+        const connectedEmail = data.adminEmail || PRIMARY_ADMIN_EMAIL;
+        if (isAdmin && data.encryptedRefreshToken) {
+          await setDoc(
+            doc(db, 'settings', 'drive'),
+            {
+              encryptedRefreshToken: data.encryptedRefreshToken,
+              isPermanentVault: true,
+              adminEmail: connectedEmail,
+              updatedAt: new Date().toISOString(),
+              tokens: deleteField(),
+            },
+            { merge: true }
+          );
+        }
+
+        clearDriveTokens(false);
+        window.dispatchEvent(new CustomEvent(DRIVE_AUTH_UPDATED_EVENT));
+        resolve({
+          connected: true,
+          permanent: Boolean(data.permanent),
+          accessToken: data.tokens?.access_token || undefined,
+          userEmail: connectedEmail,
+        });
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    const closedTimer = window.setInterval(() => {
+      if (popup.closed && !settled) {
+        settled = true;
+        cleanup();
+        resolve({ connected: false });
+      }
+    }, 500);
+
+    window.addEventListener('message', onMessage);
+  });
+}
+
 /**
- * Shared Google Drive / Workspace OAuth popup + centralized token sync helper.
+ * Shared Google Drive / Workspace OAuth popup + centralized permanent vault sync helper.
+ * Prefers server-side offline OAuth (refresh token vault) when configured so Drive stays
+ * connected 24/7 with zero hourly re-login.
  */
 export async function connectGoogleWorkspace(
   options: ConnectGoogleWorkspaceOptions = {}
 ): Promise<ConnectGoogleWorkspaceResult> {
-  const { isAdmin = false } = options;
+  const { isAdmin = false, forceTemporaryPopup = false } = options;
+
+  if (!forceTemporaryPopup) {
+    try {
+      const headers = await getDriveAuthHeadersAsync();
+      const statusRes = await fetch('/api/drive/status', { credentials: 'include', headers });
+      if (statusRes.ok && (statusRes.headers.get('content-type') || '').includes('application/json')) {
+        const statusData = await statusRes.json();
+        if (statusData.oauthClientConfigured) {
+          return await connectPermanentBackendOAuthPopup(isAdmin);
+        }
+      }
+    } catch (err) {
+      console.warn('Permanent backend OAuth popup unavailable, falling back to temporary popup:', err);
+    }
+  }
 
   try {
     const provider = new GoogleAuthProvider();
@@ -202,8 +326,10 @@ export async function connectGoogleWorkspace(
 
       return {
         connected: true,
+        permanent: false,
         accessToken: credential.accessToken,
         userEmail: result.user.email,
+        usedFallback: true,
       };
     }
   } catch (err) {

@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useUsers } from '../contexts/AppDataContext';
 import { useDriveStatus } from '../hooks/useDriveStatus';
 import { useFileUpload } from '../hooks/useFileUpload';
-import { clearDriveTokens, connectGoogleWorkspace, getDriveAuthHeaders } from '../lib/googleAuth';
+import { clearDriveTokens, connectGoogleWorkspace, getDriveAuthHeadersAsync } from '../lib/googleAuth';
 import { getUserName as resolveUserName } from '../utils/userHelpers';
 import ModalShell from '../components/ui/ModalShell';
 import { motion, AnimatePresence } from 'motion/react';
@@ -46,6 +46,8 @@ export default function Files() {
     authMode,
     adminEmail,
     rootFolderId,
+    oauthClientConfigured,
+    expectedCallbackUrl,
     checkDriveStatus,
   } = useDriveStatus();
   const [selectedFile, setSelectedFile] = useState<any | null>(null);
@@ -154,7 +156,12 @@ export default function Files() {
 
       if (result.connected) {
         setDriveConnected(true);
-        toast.success('Successfully connected to Google Drive!', { icon: '🎉' });
+        toast.success(
+          result.permanent
+            ? 'Google Drive linked permanently (24/7) for the entire team!'
+            : 'Successfully connected to Google Drive!',
+          { icon: '🎉' }
+        );
         await checkDriveStatus();
         setTimeout(() => {
           fetchDriveFiles();
@@ -167,14 +174,16 @@ export default function Files() {
   };
 
   const fetchDriveFiles = async () => {
-    const headers = getDriveAuthHeaders();
+    const headers = await getDriveAuthHeadersAsync();
 
     try {
       const res = await fetch('/api/drive/files', { headers });
       if (!res.ok) {
         if (res.status === 401) {
-          clearDriveTokens();
-          setDriveConnected(false);
+          if (!isPermanent) {
+            clearDriveTokens();
+            setDriveConnected(false);
+          }
           setDriveFiles([]);
           return;
         }
@@ -200,13 +209,15 @@ export default function Files() {
   const fetchFileDetails = async (fileId: string) => {
     setDetailsLoading(true);
     setIsDetailsModalOpen(true);
-    const headers = getDriveAuthHeaders();
+    const headers = await getDriveAuthHeadersAsync();
 
     try {
       const res = await fetch(`/api/drive/files/${fileId}`, { headers });
       if (res.status === 401) {
-        clearDriveTokens();
-        setDriveConnected(false);
+        if (!isPermanent) {
+          clearDriveTokens();
+          setDriveConnected(false);
+        }
         toast.error('Google Drive session expired. Please reconnect Google Drive.', { id: 'drive-auth-expired' });
         setIsDetailsModalOpen(false);
         return;
@@ -443,6 +454,8 @@ export default function Files() {
             isAdmin={isAdmin}
             adminEmail={adminEmail}
             rootFolderId={rootFolderId}
+            oauthClientConfigured={oauthClientConfigured}
+            expectedCallbackUrl={expectedCallbackUrl}
           />
         </motion.div>
       )}

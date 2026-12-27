@@ -1,4 +1,4 @@
-import { clearDriveTokens, getValidDriveTokens } from './googleAuth';
+import { clearDriveTokens, getDriveAuthHeadersAsync, getValidDriveTokens } from './googleAuth';
 
 // Helper to get non-expired access token string
 export function getClientAccessToken(): string | null {
@@ -158,12 +158,13 @@ async function uploadToLocalWorkspaceStorage(
   };
 }
 
-function uploadViaServerXhr(
+async function uploadViaServerXhr(
   file: File | Blob,
   effectiveFileName: string,
   folderId: string | undefined,
   progressCb?: (progress: number) => void
 ): Promise<any> {
+  const authHeaders = await getDriveAuthHeadersAsync();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
@@ -178,14 +179,9 @@ function uploadViaServerXhr(
     xhr.open('POST', '/api/drive/upload');
     xhr.withCredentials = true;
 
-    const validTokens = getValidDriveTokens();
-    const tokenStr = validTokens?.access_token || null;
-    if (validTokens) {
-      xhr.setRequestHeader('Authorization', `Bearer ${JSON.stringify(validTokens)}`);
-    }
-    if (tokenStr) {
-      xhr.setRequestHeader('x-access-token', tokenStr);
-    }
+    Object.entries(authHeaders).forEach(([k, v]) => {
+      xhr.setRequestHeader(k, v);
+    });
 
     if (progressCb) {
       xhr.upload.onprogress = (event) => {
@@ -323,11 +319,9 @@ export const createDriveFolder = async (name: string, parentId?: string) => {
     }
   }
 
-  // 2. Server-side fallback (e.g. centralized tokens)
+  // 2. Server-side fallback (e.g. permanent vault / centralized tokens)
   if (!isAuthFailure) {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (validTokens) headers['Authorization'] = `Bearer ${JSON.stringify(validTokens)}`;
-    if (tokenStr) headers['x-access-token'] = tokenStr;
+    const headers = await getDriveAuthHeadersAsync({ 'Content-Type': 'application/json' });
 
     try {
       const res = await fetch('/api/drive/folders', {
@@ -421,11 +415,9 @@ export const ensureProjectFolder = async (name = 'Project Daily Reports', parent
     }
   }
 
-  // 2. Try server-side endpoint (for centralized admin tokens)
+  // 2. Try server-side endpoint (for permanent vault / centralized admin tokens)
   if (!isAuthFailure) {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (validTokens) headers['Authorization'] = `Bearer ${JSON.stringify(validTokens)}`;
-    if (tokenStr) headers['x-access-token'] = tokenStr;
+    const headers = await getDriveAuthHeadersAsync({ 'Content-Type': 'application/json' });
 
     try {
       const res = await fetch('/api/drive/ensure-folder', {
