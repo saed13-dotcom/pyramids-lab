@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  buildDiscussInChatUrl,
+  dispatchMentionNotifications,
+  extractMentionedUidsFromText,
+} from '../lib/chatHelpers';
 import {
   collection,
   addDoc,
@@ -147,6 +152,7 @@ const makeEmptyReport = () => ({
 });
 
 export default function Reports() {
+  const navigate = useNavigate();
   const { profile, isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const { tasks, products, phases, users, dailyReports: sharedDailyReports } = useAppData();
@@ -580,6 +586,26 @@ export default function Reports() {
       });
       setNoteInputs((prev) => ({ ...prev, [report.id]: '' }));
       setExpandedNotesReportId(report.id);
+
+      const { uids: mentionedUids } = extractMentionedUidsFromText(text, users, profile.uid);
+      const notifyTargets = new Set<string>(mentionedUids);
+      const authorUid = report.uid || report.userId;
+      if (authorUid && authorUid !== profile.uid) {
+        notifyTargets.add(authorUid);
+      }
+      if (notifyTargets.size > 0) {
+        dispatchMentionNotifications({
+          recipientUids: Array.from(notifyTargets),
+          users,
+          senderUid: profile.uid,
+          senderName: profile.name || profile.email || 'Engineer',
+          title: `💬 Note on Daily Report (${report.date || ''})`,
+          message: text,
+          url: '/reports',
+          type: 'report_comment',
+        });
+      }
+
       toast.success('Note added');
     } catch (err) {
       console.error(err);
@@ -1509,6 +1535,17 @@ export default function Reports() {
 
                         {/* Compact Right Controls */}
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(buildDiscussInChatUrl({ refType: 'report', refId: report.id }))
+                            }
+                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#116b96] border border-sky-200/80 transition-colors cursor-pointer"
+                            title="Discuss this report in Team Chat"
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            <span>Discuss</span>
+                          </button>
                           {isReportManager ? (
                             <select
                               value={status}

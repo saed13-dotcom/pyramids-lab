@@ -353,6 +353,7 @@ export default function Layout() {
       { name: 'Products & Production', path: '/products', icon: Package },
       { name: 'Tasks', path: '/tasks', icon: CheckSquare, badge: taskCount > 0 ? taskCount : undefined },
       { name: 'Daily Reports', path: '/reports', icon: FileText },
+      { name: 'Team Chat', path: '/chat', icon: MessageSquare },
     ];
 
     const operationsAndTeam = [

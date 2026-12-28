@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  buildDiscussInChatUrl,
+  dispatchMentionNotifications,
+  extractMentionedUidsFromText,
+} from '../lib/chatHelpers';
 import { collection, query, onSnapshot, addDoc, updateDoc, doc, deleteDoc, orderBy, getDocs, where, limit } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, logActivity } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -61,6 +66,7 @@ function formatSafeDate(ts?: string | null, withTime = false): string {
 }
 
 export default function Tasks() {
+  const navigate = useNavigate();
   const { profile, isAdmin, isPreviewMode } = useAuth();
   const { tasks, phases, products, users, loading: dataLoading, errors: dataErrors, retryConnection } = useAppData();
 
@@ -238,15 +244,34 @@ export default function Tasks() {
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viewingTask || !newCommentText.trim() || !profile) return;
+    const text = newCommentText.trim();
     
     try {
       await addDoc(collection(db, 'tasks', viewingTask.id, 'comments'), {
         taskId: viewingTask.id,
-        text: newCommentText.trim(),
+        text,
         createdBy: profile.uid,
         createdAt: new Date().toISOString()
       });
       setNewCommentText('');
+
+      const { uids: mentionedUids } = extractMentionedUidsFromText(text, users, profile.uid);
+      const notifyTargets = new Set<string>(mentionedUids);
+      if (viewingTask.assignedTo && viewingTask.assignedTo !== profile.uid) {
+        notifyTargets.add(viewingTask.assignedTo);
+      }
+      if (notifyTargets.size > 0) {
+        dispatchMentionNotifications({
+          recipientUids: Array.from(notifyTargets),
+          users,
+          senderUid: profile.uid,
+          senderName: profile.name || profile.email || 'Engineer',
+          title: `💬 Comment on Task: ${viewingTask.title}`,
+          message: text,
+          url: `/tasks?taskId=${encodeURIComponent(viewingTask.id)}`,
+          type: 'task_comment',
+        });
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `tasks/${viewingTask.id}/comments`);
     }
@@ -337,6 +362,18 @@ export default function Tasks() {
 
   // URL State for Filters
   const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const taskIdParam = searchParams.get('taskId');
+    if (!taskIdParam || tasks.length === 0) return;
+    const found = tasks.find((t: any) => t.id === taskIdParam);
+    if (found) {
+      setViewingTask(found);
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('taskId');
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [searchParams, tasks, setSearchParams]);
   
   const searchTerm = searchParams.get('q') || '';
   const filterStatus = searchParams.get('status') || '';
@@ -2198,7 +2235,20 @@ export default function Tasks() {
               </div>
             </div>
             
-            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end space-x-3">
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewingTask(null);
+                  setTaskSummary(null);
+                  navigate(buildDiscussInChatUrl({ refType: 'task', refId: currentTask.id }));
+                }}
+                className="inline-flex items-center gap-1.5 py-2 px-4 border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#116b96] text-xs font-bold rounded-lg transition-colors cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                Discuss in Chat
+              </button>
+              <div className="flex items-center space-x-3">
               {canEditTask(currentTask) && (
                  <button
                    onClick={() => {
@@ -2217,6 +2267,7 @@ export default function Tasks() {
               >
                 Close
               </button>
+              </div>
             </div>
           </motion.div>
         </div>

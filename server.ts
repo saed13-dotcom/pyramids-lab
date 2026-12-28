@@ -2457,6 +2457,52 @@ async function startServer() {
     }
   });
 
+  // Telegram API Route: Notify P0 Blocker from Team Chat
+  app.post('/api/chat/notify-p0', async (req, res) => {
+    try {
+      const config = await getTelegramConfig();
+      const targetChatId = config.chatId || config.channelId || '';
+      if (!config.botToken || !targetChatId) {
+        return res.json({ success: false, skipped: true, error: 'Telegram bot not configured' });
+      }
+
+      const { senderName, senderRole, text, productTags = [], linkedTaskTitle, threadId } = req.body || {};
+      if (!text || typeof text !== 'string') {
+        return res.status(400).json({ success: false, error: 'Blocker message text required' });
+      }
+
+      const esc = (v: unknown) =>
+        String(v ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+      const appUrl = (process.env.APP_URL || 'https://visible-blue-stork-25.hostingersite.com')
+        .trim()
+        .replace(/\/+$/, '');
+      const productsLine =
+        Array.isArray(productTags) && productTags.length > 0
+          ? `📦 <b>Product:</b> ${productTags.map(esc).join(', ')}\n`
+          : '';
+      const taskLine = linkedTaskTitle
+        ? `📌 <b>Linked Task:</b> ${esc(linkedTaskTitle)}\n`
+        : '';
+
+      const alertHtml =
+        `🚨 <b>[P0 BLOCKER] Smart Pyramids Lab Chat</b>\n` +
+        `👤 <b>Reported by:</b> ${esc(senderName || 'Engineer')}${senderRole ? ` (${esc(senderRole)})` : ''}\n` +
+        productsLine +
+        taskLine +
+        `\n💬 ${esc(text.slice(0, 800))}\n\n` +
+        `🌐 <a href="${appUrl}/chat${threadId ? `?thread=${encodeURIComponent(threadId)}` : ''}">Open in Team Chat</a>`;
+
+      await sendTelegramRawMessage(config.botToken, targetChatId, alertHtml, { parseMode: 'HTML' });
+      res.json({ success: true });
+    } catch (err: any) {
+      console.error('Error in /api/chat/notify-p0:', err?.message || err);
+      res.status(500).json({ success: false, error: err?.message || 'Failed to send P0 Telegram alert' });
+    }
+  });
+
   // Telegram API Route: Notify Single Report Submission
   app.post('/api/telegram/notify-submission', async (req, res) => {
     try {

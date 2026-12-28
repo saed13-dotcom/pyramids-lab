@@ -13,6 +13,7 @@ const Tasks = lazy(() => import('./pages/Tasks'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Team = lazy(() => import('./pages/Team'));
 const Files = lazy(() => import('./pages/Files'));
+const TeamChat = lazy(() => import('./pages/TeamChat'));
 const Assistant = lazy(() => import('./pages/Assistant'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const GtmRemovedRedirect = () => <Navigate to="/products?tab=production" replace />;
@@ -262,7 +263,7 @@ function AppRoutes() {
           }
         />
         <Route path="tasks" element={<Tasks />} />
-        <Route path="chat" element={<Navigate to="/" replace />} />
+        <Route path="chat" element={<TeamChat />} />
         <Route path="files" element={<Files />} />
         <Route path="reports" element={<Reports />} />
         <Route path="weekly-progress" element={<Navigate to="/reports" replace />} />
