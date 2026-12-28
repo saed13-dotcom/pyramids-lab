@@ -1322,6 +1322,9 @@ async function startServer() {
 
       const contentType = googleRes.headers.get('content-type') || 'application/octet-stream';
       res.setHeader('Content-Type', contentType);
+      if (contentType.startsWith('image/')) {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
       const arrayBuffer = await googleRes.arrayBuffer();
       res.send(Buffer.from(arrayBuffer));
     } catch (error: any) {

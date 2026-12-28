@@ -117,8 +117,11 @@ export default function Products() {
       });
       
       if (result && result.id) {
-        // Use direct thumbnail URL for better embedding
-        const imageUrl = `https://drive.google.com/thumbnail?id=${result.id}&sz=w1000`;
+        // Route Google Drive images through the authenticated server proxy so private Drive images render for all users
+        const imageUrl =
+          result.source === 'workspace-local'
+            ? (result.url || result.webViewLink || '')
+            : `/api/drive/files/${result.id}/content`;
         if (isEditing && editingProduct) {
           setEditingProduct({ ...editingProduct, imageUrl });
         } else {
