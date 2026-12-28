@@ -64,11 +64,11 @@ import {
 } from '../constants/dvtTestCatalog';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
-import ResourceUtilization from '../components/ResourceUtilization';
-import ActivityLog from '../components/ActivityLog';
-import TeamAvailabilityFocus from '../components/TeamAvailabilityFocus';
 import { getFileTypeConfig, formatFileSize } from '../lib/fileIcons';
 
+const ResourceUtilization = lazy(() => import('../components/ResourceUtilization'));
+const ActivityLog = lazy(() => import('../components/ActivityLog'));
+const TeamAvailabilityFocus = lazy(() => import('../components/TeamAvailabilityFocus'));
 const DashboardTrendsPanel = lazy(() => import('../components/dashboard/DashboardTrendsPanel'));
 const ProjectCalendar = lazy(() => import('../components/ProjectCalendar'));
 
@@ -1772,7 +1772,9 @@ export default function Dashboard() {
 
               {bottomLeftTab === 'workload' ? (
                 isTeamView ? (
-                  <ResourceUtilization data={resourceData} />
+                  <Suspense fallback={<div className="py-10 text-center text-xs font-semibold text-slate-400">Loading workload...</div>}>
+                    <ResourceUtilization data={resourceData} />
+                  </Suspense>
                 ) : personalReportHistory.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-10 text-center">
                     <FileText className="w-8 h-8 text-slate-200 mb-2" />
@@ -1899,7 +1901,9 @@ export default function Dashboard() {
               </div>
 
               {bottomRightTab === 'activity' ? (
-                <ActivityLog maxItems={5} />
+                <Suspense fallback={<div className="py-10 text-center text-xs font-semibold text-slate-400">Loading activity...</div>}>
+                  <ActivityLog maxItems={5} />
+                </Suspense>
               ) : (
                 <div className="space-y-2">
                   {recentFiles.length === 0 ? (
@@ -2002,7 +2006,9 @@ export default function Dashboard() {
           animate="show"
           className="space-y-8 animate-fade-in text-left"
         >
-          <TeamAvailabilityFocus users={users} tasks={tasks} />
+          <Suspense fallback={<div className="py-12 text-center text-xs font-semibold text-slate-400">Loading team availability...</div>}>
+            <TeamAvailabilityFocus users={users} tasks={tasks} />
+          </Suspense>
         </motion.div>
       ) : activeTab === 'calendar' ? (
         <div className="space-y-8 text-left">
