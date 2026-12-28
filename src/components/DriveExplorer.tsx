@@ -33,7 +33,7 @@ import toast from 'react-hot-toast';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { generateDailyReportPDF } from '../lib/pdfGenerator';
-import { ensureProjectFolder, uploadToDrive, createDriveFolder } from '../lib/drive';
+import { uploadToDrive, createDriveFolder } from '../lib/drive';
 import { clearDriveTokens, getDriveAuthHeadersAsync } from '../lib/googleAuth';
 import { getFileTypeConfig, formatFileSize as formatBytes } from '../lib/fileIcons';
 import { useDailyReports } from '../contexts/AppDataContext';
@@ -351,9 +351,10 @@ export default function DriveExplorer({
         return;
       }
 
-      const projectFolder = await ensureProjectFolder('Project Daily Reports', 'root');
-      const folderId = projectFolder.id || effectiveAppRootId;
-      const isLocal = Boolean(projectFolder.isLocal || projectFolder.isFallback);
+      // Upload directly into the configured SPX App Folder (Project Daily Reports)
+      // instead of creating a duplicate nested "Project Daily Reports" subfolder.
+      const folderId = effectiveAppRootId;
+      const isLocal = false;
 
       setSyncProgress({
         current: 0,

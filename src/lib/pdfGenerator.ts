@@ -2,7 +2,16 @@
  * Generates a clean, professionally formatted PDF Blob for a Daily Status Report.
  */
 export async function generateDailyReportPDF(report: any): Promise<Blob> {
-  const { jsPDF } = await import('jspdf');
+  let jsPDF: any;
+  try {
+    ({ jsPDF } = await import('jspdf'));
+  } catch (err: any) {
+    const msg = String(err?.message || err || '');
+    if (msg.includes('Failed to fetch dynamically imported module') || msg.includes('Importing a module script failed')) {
+      throw new Error('A new version of Smart Pyramids Lab was just deployed. Please refresh the page (Ctrl+Shift+R) and try syncing again.');
+    }
+    throw err;
+  }
   const doc = new jsPDF();
 
   const primaryColor = [30, 41, 59];  // #1e293b

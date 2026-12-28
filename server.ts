@@ -1181,8 +1181,24 @@ async function startServer() {
         });
       }
 
-      // Check if folder already exists on Google Drive
+      // If the requested folder is the default "Project Daily Reports" and the configured
+      // root folder IS already that dedicated SPX app folder, return it directly without nesting.
       const effectiveParentId = resolveEffectiveFolderId(parentId);
+      if (
+        name.trim().toLowerCase() === 'project daily reports' &&
+        effectiveParentId === getConfiguredDriveRootFolderId() &&
+        effectiveParentId !== 'root'
+      ) {
+        return res.json({
+          id: effectiveParentId,
+          name: 'Project Daily Reports',
+          webViewLink: `https://drive.google.com/drive/folders/${effectiveParentId}`,
+          created: false,
+          isLocal: false,
+        });
+      }
+
+      // Check if folder already exists on Google Drive
       let q = `mimeType = 'application/vnd.google-apps.folder' and name = '${name.replace(/'/g, "\\'")}' and trashed = false`;
       if (effectiveParentId && effectiveParentId !== 'root') {
         q += ` and '${effectiveParentId}' in parents`;
