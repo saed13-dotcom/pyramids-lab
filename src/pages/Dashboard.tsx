@@ -71,7 +71,6 @@ import { getFileTypeConfig, formatFileSize } from '../lib/fileIcons';
 
 const DashboardTrendsPanel = lazy(() => import('../components/dashboard/DashboardTrendsPanel'));
 const ProjectCalendar = lazy(() => import('../components/ProjectCalendar'));
-const QuickNotesFAB = lazy(() => import('../components/QuickNotesFAB'));
 
 const NONE_BLOCKER_TOKENS = new Set([
   'none',
@@ -153,10 +152,6 @@ export default function Dashboard() {
   const [bottomLeftTab, setBottomLeftTab] = useState<'workload' | 'kpis'>('workload');
   const [bottomRightTab, setBottomRightTab] = useState<'activity' | 'files'>('activity');
 
-  // Sticky Notes
-  const [isNotesOpen, setIsNotesOpen] = useState(false);
-  const [stickyNotes, setStickyNotes] = useState<any[]>([]);
-
   // Live Overview-only docs
   const [recentFiles, setRecentFiles] = useState<any[]>([]);
   const [dvtResults, setDvtResults] = useState<Record<string, DvtTestResultEntry>>({});
@@ -206,26 +201,6 @@ export default function Dashboard() {
       unsubFiles();
     };
   }, [profile?.uid, activeTab]);
-
-  // Only subscribe to Sticky Notes when drawer is open
-  useEffect(() => {
-    if (!profile?.uid || !isNotesOpen) return;
-
-    const notesQuery = query(
-      collection(db, 'stickyNotes'),
-      where('uid', '==', profile.uid),
-      limit(50)
-    );
-    const unsubNotes = onSnapshot(
-      notesQuery,
-      (snapshot) => {
-        setStickyNotes(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      (e) => console.warn('Sticky notes listener paused:', (e as any)?.code || e.message)
-    );
-
-    return () => unsubNotes();
-  }, [profile?.uid, isNotesOpen]);
 
   const isTeamView = viewMode === 'team';
   const today = useMemo(() => startOfDay(new Date()), []);
@@ -702,51 +677,6 @@ export default function Dashboard() {
     }
   };
 
-  const handleOpenChat = (uid: string) => {
-    localStorage.setItem('chat_preselect_uid', uid);
-    navigate('/chat');
-  };
-
-  // Sticky Notes handlers
-  const handleAddNote = async () => {
-    const colors = ['yellow', 'pink', 'blue', 'green', 'purple'];
-    const randomColor = colors[Math.floor(Math.random() * colors.length)];
-    try {
-      await addDoc(collection(db, 'stickyNotes'), {
-        uid: profile?.uid,
-        text: '',
-        color: randomColor,
-        createdAt: new Date().toISOString(),
-      });
-    } catch (e) {
-      console.error('Failed to create sticky note', e);
-    }
-  };
-
-  const handleUpdateNoteText = async (id: string, text: string) => {
-    try {
-      await updateDoc(doc(db, 'stickyNotes', id), { text, updatedAt: new Date().toISOString() });
-    } catch (e) {
-      console.error('Failed to update note text', e);
-    }
-  };
-
-  const handleUpdateNoteColor = async (id: string, color: string) => {
-    try {
-      await updateDoc(doc(db, 'stickyNotes', id), { color, updatedAt: new Date().toISOString() });
-    } catch (e) {
-      console.error('Failed to update note color', e);
-    }
-  };
-
-  const handleDeleteNote = async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'stickyNotes', id));
-    } catch (e) {
-      console.error('Failed to delete sticky note', e);
-    }
-  };
-
   if (loading) return <DashboardSkeleton />;
 
   return (
@@ -793,14 +723,6 @@ export default function Dashboard() {
                 My View
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsNotesOpen(true)}
-              className="flex items-center gap-1.5 bg-amber-50/80 hover:bg-amber-100/90 border border-amber-200/70 text-amber-800 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
-            >
-              <StickyNote className="w-3.5 h-3.5 text-amber-600" />
-              <span className="hidden sm:inline">Sticky Notes</span>
-            </button>
           </div>
           <motion.p variants={item} className="text-slate-500 font-medium text-xs sm:text-sm">
             Welcome back, <span className="text-slate-900 font-bold">{profile?.name}</span>.
@@ -1715,16 +1637,6 @@ export default function Dashboard() {
                                 </p>
                               </div>
                             </div>
-                            {memberId !== profile?.uid && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenChat(memberId)}
-                                className="p-1.5 bg-white hover:bg-sky-50 text-[#2098D0] border border-slate-200 hover:border-[#2098D0]/50 rounded-lg transition-colors cursor-pointer shrink-0"
-                                title={`Remind ${member.name || 'teammate'}`}
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" />
-                              </button>
-                            )}
                           </div>
                         );
                       })
@@ -1801,16 +1713,6 @@ export default function Dashboard() {
                               </p>
                             </div>
                           </div>
-                          {!selfUser && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenChat(uid)}
-                              className="p-1.5 text-[#2098D0] bg-white hover:bg-sky-50 border border-slate-200 hover:border-[#2098D0]/50 rounded-lg transition-colors cursor-pointer shrink-0"
-                              title={`Chat with ${user.name || 'teammate'}`}
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" />
-                            </button>
-                          )}
                         </div>
                       );
                     })}
@@ -2120,187 +2022,6 @@ export default function Dashboard() {
           </Suspense>
         </div>
       ) : null}
-
-      {/* Sticky Notes Slide-over Drawer */}
-      <AnimatePresence>
-        {isNotesOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-slate-900/20 backdrop-blur-sm z-40 transition-opacity"
-              onClick={() => setIsNotesOpen(false)}
-            />
-            <motion.div
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed inset-y-0 right-0 z-50 w-full md:w-[28rem] bg-[#f8fafc] shadow-2xl border-l border-slate-200 flex flex-col"
-            >
-              <div className="p-5 bg-white border-b border-slate-100 flex justify-between items-center z-10 sticky top-0 shadow-sm">
-                <h2 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                  <StickyNote className="w-5 h-5 text-amber-500" /> My Workspace Notes
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setIsNotesOpen(false)}
-                  className="p-2 bg-slate-50 hover:bg-slate-100 text-slate-500 rounded-full transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-5 space-y-5">
-                <button
-                  type="button"
-                  onClick={handleAddNote}
-                  className="w-full py-3.5 border-2 border-dashed border-slate-300 text-slate-500 rounded-2xl hover:border-amber-400 hover:text-amber-600 hover:bg-amber-50/50 transition-all font-bold flex items-center justify-center gap-2 group cursor-pointer text-xs"
-                >
-                  <div className="bg-white p-1.5 rounded-full shadow-2xs group-hover:scale-110 transition-transform">
-                    <Plus className="w-4 h-4 text-amber-500" />
-                  </div>
-                  Add a Sticky Note
-                </button>
-
-                <div className="columns-1 gap-5 space-y-5">
-                  <AnimatePresence>
-                    {[...stickyNotes]
-                      .sort(
-                        (a, b) =>
-                          (parseSafeDate(b.createdAt)?.getTime() || 0) -
-                          (parseSafeDate(a.createdAt)?.getTime() || 0)
-                      )
-                      .map((note) => (
-                        <StickyNoteCard
-                          key={note.id}
-                          note={note}
-                          onUpdateText={handleUpdateNoteText}
-                          onUpdateColor={handleUpdateNoteColor}
-                          onDelete={handleDeleteNote}
-                        />
-                      ))}
-                  </AnimatePresence>
-                </div>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-
-      <Suspense fallback={null}>
-        <QuickNotesFAB />
-      </Suspense>
-    </motion.div>
-  );
-}
-
-function StickyNoteCard({
-  note,
-  onUpdateText,
-  onUpdateColor,
-  onDelete,
-}: {
-  note: any;
-  onUpdateText: (id: string, t: string) => void;
-  onUpdateColor: (id: string, c: string) => void;
-  onDelete: (id: string) => void;
-}) {
-  const [localText, setLocalText] = useState(note.text);
-  useEffect(() => {
-    setLocalText(note.text);
-  }, [note.text]);
-
-  const NOTE_COLORS = [
-    {
-      id: 'yellow',
-      bg: 'bg-yellow-200/90',
-      border: 'border-yellow-300/50',
-      text: 'text-yellow-900',
-      placeholder: 'placeholder-yellow-700/40',
-      btnActive: 'border-yellow-500',
-      btnBg: 'bg-yellow-400',
-    },
-    {
-      id: 'pink',
-      bg: 'bg-pink-200/90',
-      border: 'border-pink-300/50',
-      text: 'text-pink-900',
-      placeholder: 'placeholder-pink-700/40',
-      btnActive: 'border-pink-500',
-      btnBg: 'bg-pink-400',
-    },
-    {
-      id: 'blue',
-      bg: 'bg-blue-200/90',
-      border: 'border-blue-300/50',
-      text: 'text-blue-900',
-      placeholder: 'placeholder-blue-700/40',
-      btnActive: 'border-blue-500',
-      btnBg: 'bg-blue-400',
-    },
-    {
-      id: 'green',
-      bg: 'bg-green-200/90',
-      border: 'border-green-300/50',
-      text: 'text-green-900',
-      placeholder: 'placeholder-green-700/40',
-      btnActive: 'border-green-500',
-      btnBg: 'bg-green-400',
-    },
-    {
-      id: 'purple',
-      bg: 'bg-purple-200/90',
-      border: 'border-purple-300/50',
-      text: 'text-purple-900',
-      placeholder: 'placeholder-purple-700/40',
-      btnActive: 'border-purple-500',
-      btnBg: 'bg-purple-400',
-    },
-  ];
-
-  const config = NOTE_COLORS.find((c) => c.id === note.color) || NOTE_COLORS[0];
-
-  return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, scale: 0.85 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.85 }}
-      className={`relative p-4.5 rounded-2xl border backdrop-blur-sm ${config.bg} ${config.border} shadow-sm group break-inside-avoid`}
-    >
-      <textarea
-        value={localText}
-        onChange={(e) => setLocalText(e.target.value)}
-        onBlur={() => {
-          if (localText !== note.text) onUpdateText(note.id, localText);
-        }}
-        className={`w-full bg-transparent resize-none outline-none font-medium text-xs leading-relaxed ${config.placeholder} ${config.text}`}
-        placeholder="Write down your thoughts..."
-        rows={4}
-      />
-      <div className="flex justify-between items-end mt-2 pt-2 border-t border-black/5 opacity-0 group-hover:opacity-100 transition-opacity">
-        <div className="flex gap-1.5 flex-wrap">
-          {NOTE_COLORS.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => onUpdateColor(note.id, c.id)}
-              className={`w-3.5 h-3.5 rounded-full ${c.btnBg} border-2 ${
-                note.color === c.id ? c.btnActive : 'border-transparent'
-              } hover:scale-110 transition-transform cursor-pointer`}
-            />
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => onDelete(note.id)}
-          className="text-black/30 hover:text-red-600 transition-colors bg-white/40 p-1.5 rounded-lg shrink-0 ml-2 cursor-pointer"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
-      </div>
     </motion.div>
   );
 }

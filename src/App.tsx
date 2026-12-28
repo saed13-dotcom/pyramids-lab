@@ -9,16 +9,13 @@ import toast, { Toaster } from 'react-hot-toast';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Products = lazy(() => import('./pages/Products'));
-const ProjectsTab = lazy(() => import('./components/ProjectsTab'));
 const Tasks = lazy(() => import('./pages/Tasks'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Team = lazy(() => import('./pages/Team'));
 const Files = lazy(() => import('./pages/Files'));
 const Assistant = lazy(() => import('./pages/Assistant'));
-const Chat = lazy(() => import('./pages/Chat'));
 const Inventory = lazy(() => import('./pages/Inventory'));
-const ActivityLogPage = lazy(() => import('./pages/ActivityLog'));
-const GtmTimeline = lazy(() => import('./pages/GtmTimeline'));
+const GtmRemovedRedirect = () => <Navigate to="/products?tab=production" replace />;
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 
 function PageLoader() {
@@ -218,21 +215,11 @@ function AppRoutes() {
         <Route index element={<Dashboard />} />
         <Route
           path="gtm-timeline"
-          element={
-            <ProtectedRoute requireAdmin>
-              <GtmTimeline />
-            </ProtectedRoute>
-          }
+          element={<GtmRemovedRedirect />}
         />
         <Route
           path="projects-pitches"
-          element={
-            <ProtectedRoute requireAdmin>
-              <div className="animate-fade-in relative z-10 w-full max-w-7xl mx-auto h-full">
-                <ProjectsTab />
-              </div>
-            </ProtectedRoute>
-          }
+          element={<Navigate to="/products" replace />}
         />
         <Route
           path="products"
@@ -270,24 +257,17 @@ function AppRoutes() {
           path="pricing"
           element={
             <ProtectedRoute requireAdmin>
-              <Navigate to="/products?tab=pricing" replace />
+              <Navigate to="/products?tab=production" replace />
             </ProtectedRoute>
           }
         />
         <Route path="tasks" element={<Tasks />} />
-        <Route path="chat" element={<Chat />} />
+        <Route path="chat" element={<Navigate to="/" replace />} />
         <Route path="files" element={<Files />} />
         <Route path="reports" element={<Reports />} />
-        <Route path="weekly-progress" element={<Navigate to="/reports?tab=weekly" replace />} />
-        <Route path="product-stages" element={<Navigate to="/products?tab=stages" replace />} />
-        <Route
-          path="activity-log"
-          element={
-            <ProtectedRoute requireAdmin>
-              <ActivityLogPage />
-            </ProtectedRoute>
-          }
-        />
+        <Route path="weekly-progress" element={<Navigate to="/reports" replace />} />
+        <Route path="product-stages" element={<Navigate to="/products" replace />} />
+        <Route path="activity-log" element={<Navigate to="/" replace />} />
         <Route path="assistant" element={<Assistant />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

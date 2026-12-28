@@ -2,7 +2,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, orderBy, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { Plus, Trash2, Edit2, Package, Layers, X, CheckSquare, Clock, AlertCircle, Database, Image as ImageIcon, Upload, Sparkles, ClipboardList, Calculator, ShieldCheck } from 'lucide-react';
+import { Plus, Trash2, Edit2, Package, Layers, X, CheckSquare, Clock, AlertCircle, Image as ImageIcon, Upload, Factory, ShieldCheck, Sparkles } from 'lucide-react';
 import { uploadToDrive } from '../lib/drive';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppData } from '../contexts/AppDataContext';
@@ -13,11 +13,10 @@ import { getGeminiClient, Type } from '../lib/gemini';
 import { restoreCompleteDatabase } from '../lib/databaseRecovery';
 import toast from 'react-hot-toast';
 
-const ProductStageReport = React.lazy(() => import('./ProductStageReport'));
-const ProductPricing = React.lazy(() => import('./ProductPricing'));
+const ProductionBomTab = React.lazy(() => import('../components/products/ProductionBomTab'));
 const DvtPilotQcTab = React.lazy(() => import('../components/products/DvtPilotQcTab'));
 
-type ProductsHubTab = 'catalog' | 'stages' | 'qc' | 'pricing';
+type ProductsHubTab = 'catalog' | 'production' | 'qc';
 
 export default function Products() {
   const { products, phases, users } = useAppData();
@@ -29,13 +28,11 @@ export default function Products() {
   const canEdit = isAdmin || isHardware;
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const defaultTab: ProductsHubTab = canEdit ? 'catalog' : 'stages';
+  const defaultTab: ProductsHubTab = 'catalog';
   const resolveTab = (rawTab: string | null): ProductsHubTab => {
-    if (rawTab === 'pricing' && isAdmin) return 'pricing';
+    if (rawTab === 'production' || rawTab === 'pricing') return 'production';
     if (rawTab === 'qc') return 'qc';
-    if (rawTab === 'stages') return 'stages';
-    if (rawTab === 'catalog' && canEdit) return 'catalog';
-    return defaultTab;
+    return 'catalog';
   };
   const [activeTab, setActiveTab] = useState<ProductsHubTab>(() => resolveTab(searchParams.get('tab')));
 
@@ -642,48 +639,44 @@ export default function Products() {
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
             {activeTab === 'catalog' && 'Products & Phases'}
-            {activeTab === 'stages' && 'Product Stage Reports'}
+            {activeTab === 'production' && 'PCB, BOM & Production'}
             {activeTab === 'qc' && 'DVT & Pilot QC Gates'}
-            {activeTab === 'pricing' && 'Product Pricing & BOM'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5 font-medium">
             {activeTab === 'catalog' && 'Manage hardware products, development phases, and technical roadmaps.'}
-            {activeTab === 'stages' && 'Hardware verification tracking across EVT, DVT, and PVT quality gates.'}
+            {activeTab === 'production' && 'Track PCB fabrication, pilot batches, inventory shortages, and unit COGS.'}
             {activeTab === 'qc' && '35 hardware/firmware verification gates and 60-unit pilot batch quality log.'}
-            {activeTab === 'pricing' && 'BOM breakdown, unit COGS modeling, and wholesale/retail margin engine.'}
           </p>
         </div>
 
         <div role="tablist" aria-label="Products sections" className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200/70 overflow-x-auto max-w-full">
-          {canEdit && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'catalog'}
-              onClick={() => handleTabChange('catalog')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                activeTab === 'catalog'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Package className="w-4 h-4 text-primary" />
-              <span>Products & Phases</span>
-            </button>
-          )}
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'stages'}
-            onClick={() => handleTabChange('stages')}
+            aria-selected={activeTab === 'catalog'}
+            onClick={() => handleTabChange('catalog')}
             className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-              activeTab === 'stages'
+              activeTab === 'catalog'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <ClipboardList className="w-4 h-4 text-emerald-600" />
-            <span>Stage Reports (EVT/DVT/PVT)</span>
+            <Package className="w-4 h-4 text-primary" />
+            <span>Catalog &amp; Phases</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'production'}
+            onClick={() => handleTabChange('production')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+              activeTab === 'production'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Factory className="w-4 h-4 text-indigo-600" />
+            <span>PCB, BOM &amp; Production</span>
           </button>
           <button
             type="button"
@@ -699,28 +692,12 @@ export default function Products() {
             <ShieldCheck className="w-4 h-4 text-[#2098D0]" />
             <span>DVT &amp; Pilot QC</span>
           </button>
-          {isAdmin && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'pricing'}
-              onClick={() => handleTabChange('pricing')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                activeTab === 'pricing'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Calculator className="w-4 h-4 text-indigo-600" />
-              <span>Product Pricing & BOM</span>
-            </button>
-          )}
         </div>
       </div>
 
-      {activeTab === 'stages' && (
-        <Suspense fallback={<div className="py-20 text-center text-xs font-semibold text-slate-500">Loading stage reports...</div>}>
-          <ProductStageReport embedded />
+      {activeTab === 'production' && (
+        <Suspense fallback={<div className="py-20 text-center text-xs font-semibold text-slate-500">Loading PCB &amp; BOM tracker...</div>}>
+          <ProductionBomTab />
         </Suspense>
       )}
 
@@ -730,79 +707,12 @@ export default function Products() {
         </Suspense>
       )}
 
-      {activeTab === 'pricing' && isAdmin && (
-        <Suspense fallback={<div className="py-20 text-center text-xs font-semibold text-slate-500">Loading pricing engine...</div>}>
-          <ProductPricing embedded />
-        </Suspense>
-      )}
-
-      {activeTab === 'catalog' && canEdit && (
+      {activeTab === 'catalog' && (
       <div className="space-y-8">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          Catalog & Phase Provisioning
+          Catalog &amp; Phase Provisioning
         </div>
-        {canEdit && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              onClick={async () => {
-                setIsSeeding(true);
-                await restoreCompleteDatabase();
-                setIsSeeding(false);
-              }}
-              disabled={isSeeding}
-              className="inline-flex items-center px-4 py-2 border border-emerald-600 text-sm font-black rounded-xl text-white bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 focus:outline-none transition-all shadow-md shadow-emerald-600/20 cursor-pointer disabled:opacity-60"
-              title="Restore and seed all products, boards, phases, tasks, and inventory"
-            >
-              <Database className="w-4 h-4 mr-2 text-white" />
-              {isSeeding ? 'Restoring Database...' : 'Master Database Restore'}
-            </button>
-            <button
-              onClick={() => {
-                setSeedTarget('both');
-                setShowSeedConfirm(true);
-              }}
-              disabled={isSeeding}
-              className="inline-flex items-center px-3.5 py-2 border border-emerald-500/30 text-xs font-bold rounded-xl text-emerald-800 bg-emerald-50 hover:bg-emerald-100 focus:outline-none transition-all shadow-sm"
-            >
-              <Sparkles className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
-              {isSeeding ? 'Generating...' : 'Seed New Sensors (AQ & Radar)'}
-            </button>
-            <button
-              onClick={() => {
-                setSeedTarget('air_quality');
-                setShowSeedConfirm(true);
-              }}
-              disabled={isSeeding}
-              className="inline-flex items-center px-3.5 py-2 border border-slate-200 text-xs font-semibold rounded-xl text-slate-700 bg-white hover:bg-slate-50 focus:outline-none transition-all shadow-sm"
-            >
-              <Database className="w-3.5 h-3.5 mr-1.5 text-indigo-600" />
-              Seed Air Quality
-            </button>
-            <button
-              onClick={() => {
-                setSeedTarget('human_presence');
-                setShowSeedConfirm(true);
-              }}
-              disabled={isSeeding}
-              className="inline-flex items-center px-3.5 py-2 border border-slate-200 text-xs font-semibold rounded-xl text-slate-700 bg-white hover:bg-slate-50 focus:outline-none transition-all shadow-sm"
-            >
-              <Database className="w-3.5 h-3.5 mr-1.5 text-purple-600" />
-              Seed Human Presence
-            </button>
-            <button
-              onClick={() => {
-                setSeedTarget('spx');
-                setShowSeedConfirm(true);
-              }}
-              disabled={isSeeding}
-              className="inline-flex items-center px-3.5 py-2 border border-slate-200 text-xs font-semibold rounded-xl text-slate-600 bg-slate-50 hover:bg-slate-100 focus:outline-none transition-all shadow-sm"
-            >
-              <Database className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
-              Seed SPX
-            </button>
-          </div>
-        )}
       </div>
 
       {seedSuccess && (

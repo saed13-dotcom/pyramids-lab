@@ -1101,20 +1101,6 @@ export default function AdminComplianceDashboard({ users, tasks = [] }: AdminCom
                             </button>
                           )}
 
-                          {/* Direct Chat Shortcut */}
-                          {profile?.uid !== uId && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                localStorage.setItem('chat_preselect_uid', uId);
-                                navigate('/chat');
-                              }}
-                              className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                              title="Direct Chat"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" />
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>

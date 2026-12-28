@@ -52,10 +52,6 @@ import {
 import { downloadCSVFile } from '../utils/csvExport';
 import StatusBadge from '../components/ui/StatusBadge';
 
-const WeeklyProgress = React.lazy(() => import('./WeeklyProgress'));
-const TaskDeliverablesHub = React.lazy(
-  () => import('../components/reports/TaskDeliverablesHub')
-);
 const AiReportSummarizerModal = React.lazy(
   () => import('../components/reports/AiReportSummarizerModal')
 );
@@ -63,7 +59,7 @@ const LinkTaskToReportModal = React.lazy(
   () => import('../components/reports/LinkTaskToReportModal')
 );
 
-type ReportsHubTab = 'daily' | 'deliverables' | 'weekly';
+type ReportsHubTab = 'daily';
 
 const FALLBACK_PRODUCTS = [
   'SPX Smart Switch',
@@ -143,6 +139,7 @@ const makeEmptyReport = () => ({
   checkOut: '17:00',
   accomplishments: '',
   blockers: 'None',
+  blockerSeverity: 'none' as 'none' | 'P1' | 'P0',
   selectedTasks: [] as string[],
   attachments: [] as any[],
   confidenceScore: 3,
@@ -155,14 +152,9 @@ export default function Reports() {
   const { tasks, products, phases, users, dailyReports: sharedDailyReports } = useAppData();
   const { setIsUploading } = useFileUpload();
 
-  const resolveReportsTab = (raw: string | null): ReportsHubTab => {
-    if (raw === 'deliverables' || raw === 'weekly') return raw;
-    return 'daily';
-  };
+  const resolveReportsTab = (_raw: string | null): ReportsHubTab => 'daily';
 
-  const [activeTab, setActiveTab] = useState<ReportsHubTab>(() =>
-    resolveReportsTab(searchParams.get('tab'))
-  );
+  const [activeTab, setActiveTab] = useState<ReportsHubTab>('daily');
   const [reports, setReports] = useState<any[]>(() => sharedDailyReports);
 
   // Modals
@@ -196,6 +188,7 @@ export default function Reports() {
   const filterEndDate = searchParams.get('endDate') || '';
   const filterStatus = searchParams.get('status') || '';
   const filterBlockersOnly = searchParams.get('blockers') === '1';
+  const filterCommitOnly = searchParams.get('withCommit') === '1';
 
   useEffect(() => {
     setReports(sharedDailyReports);
@@ -307,6 +300,7 @@ export default function Reports() {
       if (filterEndDate && String(report.date || '') > filterEndDate) return false;
       if (filterStatus && (report.reviewStatus || 'Pending') !== filterStatus) return false;
       if (filterBlockersOnly && !hasRealBlocker(report?.blockers)) return false;
+      if (filterCommitOnly && !String(report?.revisionRef || '').trim()) return false;
       return true;
     });
   }, [
@@ -320,6 +314,7 @@ export default function Reports() {
     filterEndDate,
     filterStatus,
     filterBlockersOnly,
+    filterCommitOnly,
   ]);
 
   const hasActiveFilters = Boolean(
@@ -328,7 +323,8 @@ export default function Reports() {
       filterStatus ||
       filterStartDate ||
       filterEndDate ||
-      filterBlockersOnly
+      filterBlockersOnly ||
+      filterCommitOnly
   );
 
   const handleSwitchTab = (tab: ReportsHubTab) => {
@@ -385,11 +381,18 @@ export default function Reports() {
 
     setIsSubmitting(true);
     try {
+      const rawBlocker = newReport.blockers.trim();
+      const formattedBlocker =
+        rawBlocker === '' || rawBlocker.toLowerCase() === 'none'
+          ? 'None'
+          : newReport.blockerSeverity === 'P0' && !rawBlocker.startsWith('[P0]')
+            ? `[P0] ${rawBlocker}`
+            : rawBlocker;
       const payload = {
         ...newReport,
         hoursWorked: Number(newReport.hoursWorked) || 0,
-        blockers:
-          newReport.blockers.trim() === '' ? 'None' : newReport.blockers.trim(),
+        blockers: formattedBlocker,
+        blockerSeverity: formattedBlocker === 'None' ? 'none' : newReport.blockerSeverity === 'P0' ? 'P0' : 'P1',
         userName: profile.name || profile.email || '',
         userEmail: profile.email || '',
         userRole: profile.role || '',
@@ -633,66 +636,14 @@ export default function Reports() {
             <span className="p-2 bg-[#0B1220] text-[#5CC2F2] rounded-xl shadow-xs">
               <FileText className="w-5.5 h-5.5" />
             </span>
-            <span>Reports Hub</span>
+            <span>Daily Engineering Reports</span>
           </h1>
           <p className="text-slate-500 text-xs sm:text-sm mt-1.5 font-medium">
-            Fast daily engineering logs, task tracking, and weekly progress.
+            Fast daily logs linked to open tasks, Git commits/PCB revs, and P0/P1 blockers.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto">
-          <div
-            role="tablist"
-            aria-label="Reports sections"
-            className="flex p-1 bg-slate-100 rounded-xl border border-slate-200/70 gap-1 overflow-x-auto"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'daily'}
-              onClick={() => handleSwitchTab('daily')}
-              className={cn(
-                'px-3.5 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer',
-                activeTab === 'daily'
-                  ? 'bg-[#0B1220] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              )}
-            >
-              <ClipboardCheck className="w-3.5 h-3.5" />
-              <span>Daily Logs</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'deliverables'}
-              onClick={() => handleSwitchTab('deliverables')}
-              className={cn(
-                'px-3.5 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer',
-                activeTab === 'deliverables'
-                  ? 'bg-[#0B1220] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              )}
-            >
-              <CheckSquare className="w-3.5 h-3.5" />
-              <span>Task Matrix</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'weekly'}
-              onClick={() => handleSwitchTab('weekly')}
-              className={cn(
-                'px-3.5 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer',
-                activeTab === 'weekly'
-                  ? 'bg-[#0B1220] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              )}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>Weekly Progress</span>
-            </button>
-          </div>
-
           <div className="flex items-center gap-2 ml-auto xl:ml-0">
             <button
               type="button"
@@ -1052,16 +1003,44 @@ export default function Reports() {
                     </button>
                   </div>
                   {newReport.blockers !== 'None' && (
-                    <textarea
-                      required
-                      rows={2}
-                      placeholder="Describe the blocker clearly so it can be unblocked fast..."
-                      value={newReport.blockers}
-                      onChange={(e) =>
-                        setNewReport({ ...newReport, blockers: e.target.value })
-                      }
-                      className="block w-full text-xs font-medium text-slate-800 border border-rose-200 rounded-xl p-2.5 bg-rose-50/30 focus:outline-none focus:border-rose-400"
-                    />
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setNewReport((prev) => ({ ...prev, blockerSeverity: 'P0' }))}
+                          className={cn(
+                            'flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer',
+                            newReport.blockerSeverity === 'P0'
+                              ? 'bg-rose-600 text-white border-rose-600'
+                              : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                          )}
+                        >
+                          P0 — Stops Pilot / Fab
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNewReport((prev) => ({ ...prev, blockerSeverity: 'P1' }))}
+                          className={cn(
+                            'flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer',
+                            newReport.blockerSeverity !== 'P0'
+                              ? 'bg-amber-500 text-white border-amber-500'
+                              : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'
+                          )}
+                        >
+                          P1 — Technical Issue
+                        </button>
+                      </div>
+                      <textarea
+                        required
+                        rows={2}
+                        placeholder="Describe the blocker clearly so it can be unblocked fast..."
+                        value={newReport.blockers}
+                        onChange={(e) =>
+                          setNewReport({ ...newReport, blockers: e.target.value })
+                        }
+                        className="block w-full text-xs font-medium text-slate-800 border border-rose-200 rounded-xl p-2.5 bg-rose-50/30 focus:outline-none focus:border-rose-400"
+                      />
+                    </div>
                   )}
                 </div>
 
@@ -1281,6 +1260,21 @@ export default function Reports() {
                     <AlertTriangle className="w-3 h-3" />
                     <span>Blockers ({blockersCount})</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFilter('withCommit', filterCommitOnly ? '' : '1')
+                    }
+                    className={cn(
+                      'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer',
+                      filterCommitOnly
+                        ? 'bg-[#0B1220] text-white border-[#0B1220]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    )}
+                  >
+                    <GitBranch className="w-3 h-3" />
+                    <span>With Commit</span>
+                  </button>
                   {hasActiveFilters && (
                     <button
                       type="button"
@@ -1292,6 +1286,7 @@ export default function Reports() {
                           startDate: '',
                           endDate: '',
                           blockers: '',
+                          withCommit: '',
                         })
                       }
                       className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
@@ -1613,6 +1608,9 @@ export default function Reports() {
                                   checkOut: report.checkOut || '17:00',
                                   accomplishments: report.accomplishments || '',
                                   blockers: report.blockers || 'None',
+                                  blockerSeverity: hasRealBlocker(report.blockers)
+                                    ? (report.blockerSeverity === 'P0' || String(report.blockers || '').startsWith('[P0]') ? 'P0' : 'P1')
+                                    : 'none',
                                   selectedTasks: Array.isArray(report.selectedTasks)
                                     ? report.selectedTasks
                                     : [],
@@ -1856,41 +1854,6 @@ export default function Reports() {
             )}
           </div>
         </div>
-      )}
-
-      {/* TAB 2: TASK MATRIX */}
-      {activeTab === 'deliverables' && (
-        <Suspense
-          fallback={
-            <div className="py-12 text-center text-xs font-semibold text-slate-400">
-              Loading task matrix...
-            </div>
-          }
-        >
-          <TaskDeliverablesHub
-            tasks={tasks}
-            reports={reports}
-            users={users}
-            phases={phases}
-            products={products}
-          />
-        </Suspense>
-      )}
-
-      {/* TAB 3: WEEKLY PROGRESS */}
-      {activeTab === 'weekly' && (
-        <Suspense
-          fallback={
-            <div className="flex flex-col items-center justify-center py-20 gap-3">
-              <Loader2 className="w-6 h-6 animate-spin text-[#2098D0]" />
-              <span className="text-xs font-semibold text-slate-400">
-                Loading weekly progress...
-              </span>
-            </div>
-          }
-        >
-          <WeeklyProgress embedded />
-        </Suspense>
       )}
 
       {/* Single Clean AI Summary Modal */}

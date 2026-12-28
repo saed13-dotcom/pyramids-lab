@@ -542,20 +542,6 @@ export default function TeamAvailabilityFocus({ users, tasks, onRefresh, onAddMe
                         {statusConfig.icon}
                         <span className="whitespace-nowrap">{userStatus}</span>
                       </span>
-
-                      {profile?.uid !== user.id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            localStorage.setItem('chat_preselect_uid', user.id);
-                            navigate('/chat');
-                          }}
-                          className="p-1.5 text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors cursor-pointer"
-                          title={`Chat with ${user.name}`}
-                        >
-                          <MessageSquare className="w-4 h-4" />
-                        </button>
-                      )}
                     </div>
                   </div>
 

@@ -21,11 +21,8 @@ import CodeBlock from '../components/CodeBlock';
 import EnhancedTable from '../components/EnhancedTable';
 import { ActionProposalCard } from '../components/assistant/ActionProposalCard';
 import { DiagnosticSolverPanel } from '../components/assistant/DiagnosticSolverPanel';
-import { ProductBuilderCanvas } from '../components/assistant/ProductBuilderCanvas';
-import { AppTechInspector } from '../components/assistant/AppTechInspector';
 import { ActionProposal, AiActionService } from '../services/aiActionService';
 import AgentActionModal from '../components/assistant/AgentActionModal';
-import ImageStudioModal from '../components/assistant/ImageStudioModal';
 
 const PerformanceAnalytics = React.lazy(() => import('./PerformanceAnalytics'));
 
@@ -87,12 +84,12 @@ const QUICK_PROMPTS = [
     prompt: "Scan our live database for all blocked tasks, overdue milestones, and low BOM component stocks. Diagnose the root causes and propose 1-click executable fixes."
   },
   {
-    title: "🚀 Architect New LoRa Gateway",
-    prompt: "I want to build a new commercial hardware product: 'Smart Pyramids Industrial LoRa Gateway V2' at EVT stage with a target BOM of $45 and target retail price of $139. Architect the subsystems, BOM breakdown, and phased engineering tasks."
+    title: "📦 Check 60-Unit Pilot Readiness",
+    prompt: "Evaluate our 60-unit pilot readiness (20 Smart Switch, 20 Home H16/H32, 20 Core C16/C32) using live tasks and reports. List the exact remaining gates before ordering."
   },
   {
-    title: "🏛️ Inspect Full-Stack Architecture",
-    prompt: "Provide a comprehensive architectural analysis of our entire application stack (React 19, Tailwind v4, Cloud Run, Firestore schemas, Telegram bot cron, Google Drive schematics sync)."
+    title: "⚠️ Review Smart Switch & Home Blockers",
+    prompt: "Summarize all open hardware, firmware, and Modbus/RTC blockers for SPX Smart Switch and SPX Home from recent reports and assign concrete 48-hour next steps."
   },
   {
     title: "⚡ Unblock Overdue Tasks",
@@ -136,10 +133,7 @@ export default function Assistant() {
   );
   const [inventory, setInventory] = useState<any[]>([]);
   const [weeklyProgress, setWeeklyProgress] = useState<any[]>([]);
-  const [showImageStudio, setShowImageStudio] = useState(false);
-
-  // Split-Workspace Right Pane Active Tab
-  const [activeCanvasTab, setActiveCanvasTab] = useState<'diagnostics' | 'builder' | 'tech' | 'actions'>('diagnostics');
+  const [activeCanvasTab, setActiveCanvasTab] = useState<'diagnostics' | 'actions'>('diagnostics');
   const [mobileActiveView, setMobileActiveView] = useState<'chat' | 'canvas'>('chat');
 
   // Response Language Setting (auto / ar / en)
@@ -472,11 +466,6 @@ ${inventoryBlock}
   };
 
   const handleSend = async (customPrompt?: string) => {
-    if (customPrompt === 'OPEN_IMAGE_STUDIO') {
-      setShowImageStudio(true);
-      return;
-    }
-
     const textToSend = (customPrompt || input).trim();
     if ((!textToSend && attachedFiles.length === 0) || loading || isStreaming) return;
 
@@ -1107,34 +1096,6 @@ ${fullPrompt}`;
 
               <button
                 type="button"
-                onClick={() => setActiveCanvasTab('builder')}
-                className={cn(
-                  "px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  activeCanvasTab === 'builder' 
-                    ? "bg-slate-900 text-white shadow-2xs" 
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                )}
-              >
-                <Package className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Product Builder</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveCanvasTab('tech')}
-                className={cn(
-                  "px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
-                  activeCanvasTab === 'tech' 
-                    ? "bg-slate-900 text-white shadow-2xs" 
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                )}
-              >
-                <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Tech Architecture</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setActiveCanvasTab('actions')}
                 className={cn(
                   "px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
@@ -1162,25 +1123,6 @@ ${fullPrompt}`;
                 onExecuteProposal={(p) => {
                   setActionQueue(prev => [p, ...prev.filter(item => item.id !== p.id)]);
                 }}
-              />
-            )}
-
-            {activeCanvasTab === 'builder' && (
-              <ProductBuilderCanvas
-                currentUser={profile}
-                onProductCreated={(prod) => {
-                  toast.success(`Product ${prod?.name} is ready for testing!`);
-                }}
-              />
-            )}
-
-            {activeCanvasTab === 'tech' && (
-              <AppTechInspector
-                tasksCount={tasks.length}
-                productsCount={products.length}
-                reportsCount={dailyReports.length}
-                usersCount={users.length}
-                inventoryCount={inventory.length}
               />
             )}
 
@@ -1225,13 +1167,6 @@ ${fullPrompt}`;
       )}
 
       {/* Auxiliary Modals */}
-      {showImageStudio && (
-        <ImageStudioModal
-          isOpen={showImageStudio}
-          onClose={() => setShowImageStudio(false)}
-        />
-      )}
-
       {isActionModalOpen && actionTaskDraft && (
         <AgentActionModal
           isOpen={isActionModalOpen}

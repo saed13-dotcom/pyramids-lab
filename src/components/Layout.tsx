@@ -16,7 +16,6 @@ import { isPrimaryAdmin } from '../constants/auth';
 import ErrorBoundary from './ErrorBoundary';
 import { recordCollectionState } from '../lib/firestoreDiagnostics';
 
-const LabSampleModal = lazy(() => import('./LabSampleModal'));
 const TelegramBotModal = lazy(() => import('./TelegramBotModal'));
 const BackupExportModal = lazy(() => import('./BackupExportModal'));
 
@@ -72,7 +71,6 @@ export default function Layout() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstallBtn, setShowInstallBtn] = useState(false);
-  const [isSampleModalOpen, setIsSampleModalOpen] = useState(false);
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const headerDateLabel = useMemo(() => getFormattedHeaderDate(), []);
@@ -281,56 +279,9 @@ export default function Layout() {
 
   useEffect(() => {
     if (!activeUid) return;
-    
-    // Request notification permissions
     if ('Notification' in window && Notification.permission !== 'granted' && Notification.permission !== 'denied') {
       Notification.requestPermission();
     }
-
-    const startTimestamp = new Date().toISOString();
-    
-    const qMsg = query(
-      collection(db, 'messages'),
-      where('createdAt', '>=', startTimestamp),
-      limit(30)
-    );
-
-    const unsubscribe = onSnapshot(
-      qMsg,
-      (snapshot) => {
-        recordCollectionState('messages', 'live', { docCount: snapshot.size, source: 'Layout' });
-        snapshot.docChanges().forEach((change) => {
-          if (change.type === 'added') {
-            const msg = change.doc.data();
-            
-            // Ignore our own messages
-            if (msg.createdBy === activeUid) return; 
-            
-            if (msg.threadId === 'group_all' || (typeof msg.threadId === 'string' && msg.threadId.includes(activeUid))) {
-              // New message received!
-              playNotificationSound();
-
-              toast(`New message from ${msg.creatorName}: ${msg.text.substring(0, 30)}...`, {
-                icon: '💬',
-              });
-
-              if ('Notification' in window && Notification.permission === 'granted') {
-                new Notification('New Message', {
-                  body: `${msg.creatorName}: ${msg.text.substring(0, 50)}...`,
-                  icon: '/vite.svg'
-                });
-              }
-            }
-          }
-        });
-      },
-      (err) => {
-        console.error('[Layout] messages listener error:', err);
-        recordCollectionState('messages', 'error', { error: err, source: 'Layout' });
-      }
-    );
-
-    return () => unsubscribe();
   }, [activeUid]);
 
   const myAssignedTasks = useMemo(() => {
@@ -399,23 +350,15 @@ export default function Layout() {
   const renderSidebarContent = () => {
     const coreEngineering = [
       { name: 'Dashboard', path: '/', icon: LayoutDashboard },
-      { name: 'Products Hub', path: '/products', icon: Package },
+      { name: 'Products & Production', path: '/products', icon: Package },
       { name: 'Tasks', path: '/tasks', icon: CheckSquare, badge: taskCount > 0 ? taskCount : undefined },
-      { name: 'Reports Hub', path: '/reports', icon: FileText },
+      { name: 'Daily Reports', path: '/reports', icon: FileText },
     ];
 
     const operationsAndTeam = [
-      ...((isAdmin || isHardware) ? [{ name: 'Inventory & BOM', path: '/inventory', icon: Database }] : []),
+      ...((isAdmin || isHardware) ? [{ name: 'Inventory & Stock', path: '/inventory', icon: Database }] : []),
       { name: 'Files & Drive', path: '/files', icon: Folder },
-      { name: 'Team Hub', path: '/team', icon: Users },
-      ...(isAdmin ? [{ name: 'GTM Timeline', path: '/gtm-timeline', icon: Calendar }] : []),
-      ...(isAdmin ? [{ name: 'Projects & Pitches', path: '/projects-pitches', icon: Presentation }] : []),
-    ];
-
-    const intelligenceAndOps = [
-      { name: isAdmin ? 'AI Agent & Performance' : 'AI Assistant', path: '/assistant', icon: Sparkles },
-      { name: 'Team Chat', path: '/chat', icon: MessageSquare },
-      ...(isAdmin ? [{ name: 'Activity Log', path: '/activity-log', icon: Activity }] : []),
+      { name: 'Team & Compliance', path: '/team', icon: Users },
     ];
 
     const renderNavSection = (title: string, sectionItems: typeof coreEngineering) => {
@@ -479,9 +422,8 @@ export default function Layout() {
         </div>
         
         <nav aria-label="Main navigation" className="flex-1 px-3 space-y-2 overflow-y-auto pt-4 custom-scrollbar">
-          {renderNavSection('Core Engineering', coreEngineering)}
-          {renderNavSection('Operations & Stock', operationsAndTeam)}
-          {renderNavSection('Intelligence & Ops', intelligenceAndOps)}
+          {renderNavSection('R&D & Production', coreEngineering)}
+          {renderNavSection('Operations & Team', operationsAndTeam)}
         </nav>
 
         <div className="p-3 mt-auto border-t border-slate-800/80 bg-[#080E1A]">
@@ -588,17 +530,14 @@ export default function Layout() {
     if (path === '/activity-log') return { title: 'System Activity Log', subtitle: 'Audit trail and real-time operations history' };
     if (path === '/reports') return { title: 'Daily & Weekly Reports', subtitle: 'Daily logs, weekly progress, deliverables, and AI audits' };
     if (path === '/team') return { title: 'Team Hub & Availability', subtitle: 'Member capacity, roles, and real-time availability' };
-    if (path === '/projects-pitches') return { title: 'Projects & Pitches', subtitle: 'Strategic initiatives, milestones, and deliverables' };
-    if (path === '/gtm-timeline') return { title: 'GTM Launch Timeline', subtitle: 'Commercial rollout roadmap, pilots, and campaign milestones' };
-    if (path === '/products') return { title: 'Products, Stages & Pricing', subtitle: 'Product catalog, EVT/DVT/PVT stage gates, and BOM pricing engine' };
+    if (path === '/products') return { title: 'Products, Production & QC', subtitle: 'Product catalog, PCB fabrication pipeline, BOM readiness, and DVT QC gates' };
     if (path === '/inventory') return { title: 'Lab Stock — Inventory & BOM', subtitle: 'Drawer locations, supplier bills, and board assembly pick lists' };
-    if (path === '/files') return { title: 'Files & Documentation', subtitle: 'Centralized repository and Google Drive sync' };
+    if (path === '/files') return { title: 'Files & Documentation', subtitle: 'Workspace uploads and Admin Google Drive Hub' };
     if (path === '/assistant') {
       return isAdmin
-        ? { title: 'AI Agent & Performance Hub', subtitle: 'Streaming intelligence, talent analytics, and project matching' }
-        : { title: 'AI Copilot Assistant', subtitle: 'Streaming intelligence, document analysis, and planning' };
+        ? { title: 'AI Copilot & Performance', subtitle: 'Diagnostics, report auditing, and team analytics' }
+        : { title: 'AI Copilot Assistant', subtitle: 'Diagnostics and engineering planning' };
     }
-    if (path === '/chat') return { title: 'Team Chat & Channels', subtitle: 'Instant team discussions and project communication' };
     return { title: 'Smart Pyramids Lab', subtitle: 'Workspace' };
   };
 
@@ -625,15 +564,6 @@ export default function Layout() {
 
         <div className="flex items-center gap-1.5 shrink-0">
           <NotificationCenter />
-
-          <button
-            type="button"
-            onClick={() => setIsSampleModalOpen(true)}
-            className="flex items-center justify-center p-2 rounded-xl bg-indigo-50 active:bg-indigo-100 text-indigo-700 border border-indigo-200 min-h-[40px] min-w-[40px]"
-            title="Log lab sample"
-          >
-            <FlaskConical className="w-4 h-4 text-indigo-600" />
-          </button>
 
           {showInstallBtn && (
             <button
@@ -736,12 +666,13 @@ export default function Layout() {
             </div>
 
             <button
-              onClick={() => setIsSampleModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer"
-              title="Log new lab sample"
+              type="button"
+              onClick={() => navigate('/assistant')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0B1220] hover:bg-slate-800 text-white border border-slate-700 transition-colors cursor-pointer"
+              title="Open AI Copilot"
             >
-              <FlaskConical className="w-3.5 h-3.5 text-indigo-600" />
-              <span>New Sample</span>
+              <Sparkles className="w-3.5 h-3.5 text-[#5CC2F2]" />
+              <span>AI Copilot</span>
             </button>
 
             {isAdmin && (
@@ -808,10 +739,9 @@ export default function Layout() {
       <nav aria-label="Mobile quick navigation" className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-40 px-1 py-1 flex items-center justify-around shadow-lg min-h-[56px]">
         {[
           { name: 'Home', path: '/', icon: LayoutDashboard },
+          { name: 'Products', path: '/products', icon: Package },
           { name: 'Tasks', path: '/tasks', icon: CheckSquare, badge: taskCount > 0 ? taskCount : undefined },
           { name: 'Reports', path: '/reports', icon: FileText },
-          { name: 'Team', path: '/team', icon: Users },
-          { name: 'Assistant', path: '/assistant', icon: Sparkles },
         ].map((item) => (
           <NavLink
             key={item.name}
@@ -862,15 +792,6 @@ export default function Layout() {
           <WifiOff className="w-4 h-4 text-white shrink-0" />
           <span>Offline Mode • Local cache enabled</span>
         </div>
-      )}
-
-      {isSampleModalOpen && (
-        <Suspense fallback={null}>
-          <LabSampleModal
-            isOpen={isSampleModalOpen}
-            onClose={() => setIsSampleModalOpen(false)}
-          />
-        </Suspense>
       )}
 
       {isTelegramModalOpen && (
