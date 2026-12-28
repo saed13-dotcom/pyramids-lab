@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -6,19 +6,26 @@ import {
   doc,
   onSnapshot,
   query,
+  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowDown,
   AtSign,
+  Check,
   CheckSquare,
+  Copy,
   Download,
+  Edit3,
   ExternalLink,
   FileText,
   Hash,
   Image as ImageIcon,
+  Info,
   Loader2,
   Menu,
   MessageSquare,
@@ -29,12 +36,16 @@ import {
   Reply,
   Search,
   Send,
+  SmilePlus,
+  Sparkles,
   Trash2,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { format, isToday, isYesterday } from 'date-fns';
+import { format, isSameDay, isToday, isYesterday } from 'date-fns';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppData } from '../contexts/AppDataContext';
@@ -75,6 +86,8 @@ type FeedFilter =
   | 'spx_core_rcu'
   | 'spx_ir_controller';
 
+type DrawerTab = 'pinned' | 'media' | 'issues';
+
 type AutocompleteItem =
   | { type: 'everyone'; id: string; label: string; subtitle: string }
   | { type: 'user'; id: string; label: string; subtitle: string; user: any }
@@ -82,13 +95,43 @@ type AutocompleteItem =
   | { type: 'task'; id: string; label: string; subtitle: string; task: any }
   | { type: 'report'; id: string; label: string; subtitle: string; report: any };
 
+const EXTENDED_REACTIONS = ['✅', '👀', '👍', '🔥', '🙏', '🚀', '⚡', '🐛', '💡', '❤️'] as const;
+
+const QUICK_TEMPLATES = [
+  {
+    id: 'p0',
+    label: '🔴 Report P0 Blocker',
+    p0: true,
+    text: 'Blocker Summary:\n• Impact: \n• Root cause / Observation: \n• Action needed from @',
+  },
+  {
+    id: 'test',
+    label: '🧪 Share Lab Test Result',
+    p0: false,
+    text: 'Lab Test Update:\n• Unit / Rev: \n• Result (PASS / FAIL): \n• Measured values: ',
+  },
+  {
+    id: 'review',
+    label: '🙋 Request Review',
+    p0: false,
+    text: 'Ready for review:\n• Scope / PR / File: \n• Please check: @',
+  },
+];
+
 function formatChatTime(iso?: string): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  if (isToday(d)) return format(d, 'h:mm a');
-  if (isYesterday(d)) return `Yesterday ${format(d, 'h:mm a')}`;
-  return format(d, 'MMM d, h:mm a');
+  return format(d, 'h:mm a');
+}
+
+function formatDayDivider(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  if (isToday(d)) return 'Today';
+  if (isYesterday(d)) return 'Yesterday';
+  return format(d, 'EEEE, MMM d, yyyy');
 }
 
 function isUserRecentlyOnline(lastSeen?: string): boolean {
@@ -131,8 +174,12 @@ export default function TeamChat() {
     () => activeMembers.filter((u) => u.uid !== myUid),
     [activeMembers, myUid]
   );
+  const onlineCount = useMemo(
+    () => activeMembers.filter((u) => u.uid === myUid || isUserRecentlyOnline(u.lastSeen)).length,
+    [activeMembers, myUid]
+  );
 
-  // Thread & UI state
+  // Thread & layout state
   const [activeThreadId, setActiveThreadId] = useState<string>(
     () => searchParams.get('thread') || LAB_FEED_THREAD_ID
   );
@@ -143,7 +190,24 @@ export default function TeamChat() {
   const [messageSearch, setMessageSearch] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
   const [showMobileRail, setShowMobileRail] = useState(false);
-  const [showPinnedOnlyBanner, setShowPinnedOnlyBanner] = useState(false);
+  const [showContextDrawer, setShowContextDrawer] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('pinned');
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('spx_chat_sound') !== 'off';
+    } catch {
+      return true;
+    }
+  });
+
+  // Interactive message states
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [emojiPickerMsgId, setEmojiPickerMsgId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [unseenNewCount, setUnseenNewCount] = useState(0);
+  const [typingUsers, setTypingUsers] = useState<Array<{ uid: string; name: string }>>([]);
 
   // Composer state
   const [draftText, setDraftText] = useState('');
@@ -159,6 +223,7 @@ export default function TeamChat() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [showProductMenu, setShowProductMenu] = useState(false);
+  const [showTemplateMenu, setShowTemplateMenu] = useState(false);
 
   // Autocomplete (@ / #) state
   const [acMode, setAcMode] = useState<'@' | '#' | null>(null);
@@ -167,7 +232,11 @@ export default function TeamChat() {
   const [acIndex, setAcIndex] = useState(0);
 
   // Lightbox & Create Task modal state
-  const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string; webViewLink?: string } | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{
+    url: string;
+    name: string;
+    webViewLink?: string;
+  } | null>(null);
   const [taskModalMsg, setTaskModalMsg] = useState<ChatMessage | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskOutput, setNewTaskOutput] = useState('');
@@ -183,15 +252,72 @@ export default function TeamChat() {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const feedScrollRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const firstSnapshotRef = useRef(true);
   const handledRefKeyRef = useRef<string | null>(null);
+  const lastTypingEmitRef = useRef<number>(0);
+  const typingClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isNearBottomRef = useRef(true);
 
-  // Handle incoming deep-link query params (?thread=...&refType=task|report|product&refId=...)
+  const scrollToBottom = useCallback((smooth = true) => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: smooth ? 'smooth' : 'auto',
+      block: 'end',
+    });
+    setUnseenNewCount(0);
+  }, []);
+
+  const jumpToMessage = useCallback((msgId: string) => {
+    setFeedFilter('all');
+    setMessageSearch('');
+    setTimeout(() => {
+      const el = msgRefs.current[msgId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightedMsgId(msgId);
+        setTimeout(() => setHighlightedMsgId((cur) => (cur === msgId ? null : cur)), 2400);
+      } else {
+        setVisibleCount((c) => c + 100);
+        setTimeout(() => {
+          const retryEl = msgRefs.current[msgId];
+          if (retryEl) {
+            retryEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setHighlightedMsgId(msgId);
+            setTimeout(() => setHighlightedMsgId((cur) => (cur === msgId ? null : cur)), 2400);
+          }
+        }, 120);
+      }
+    }, 50);
+  }, []);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('spx_chat_sound', next ? 'on' : 'off');
+      } catch {
+        // ignore storage error
+      }
+      toast(next ? 'Chat sounds enabled 🔊' : 'Chat sounds muted 🔇', { duration: 1800 });
+      return next;
+    });
+  };
+
+  // Handle deep-link query params (?thread=...&refType=task|report|product&refId=...&msgId=...)
   useEffect(() => {
     const paramThread = searchParams.get('thread');
     if (paramThread && paramThread !== activeThreadId) {
       setActiveThreadId(paramThread);
+    }
+
+    const msgIdParam = searchParams.get('msgId');
+    if (msgIdParam && !loadingMessages && messages.some((m) => m.id === msgIdParam)) {
+      jumpToMessage(msgIdParam);
+      const next = new URLSearchParams(searchParams);
+      next.delete('msgId');
+      setSearchParams(next, { replace: true });
     }
 
     const refType = searchParams.get('refType');
@@ -222,7 +348,15 @@ export default function TeamChat() {
           setSelectedProducts((prev) =>
             prev.some((p) => p.id === matchedProd.id)
               ? prev
-              : [...prev, { kind: 'product', id: matchedProd.id, tag: matchedProd.tag, name: matchedProd.shortName }]
+              : [
+                  ...prev,
+                  {
+                    kind: 'product',
+                    id: matchedProd.id,
+                    tag: matchedProd.tag,
+                    name: matchedProd.shortName,
+                  },
+                ]
           );
         }
         setActiveThreadId(paramThread || LAB_FEED_THREAD_ID);
@@ -247,7 +381,15 @@ export default function TeamChat() {
           setSelectedProducts((prev) =>
             prev.some((p) => p.id === matchedProd.id)
               ? prev
-              : [...prev, { kind: 'product', id: matchedProd.id, tag: matchedProd.tag, name: matchedProd.shortName }]
+              : [
+                  ...prev,
+                  {
+                    kind: 'product',
+                    id: matchedProd.id,
+                    tag: matchedProd.tag,
+                    name: matchedProd.shortName,
+                  },
+                ]
           );
         }
         setActiveThreadId(paramThread || LAB_FEED_THREAD_ID);
@@ -260,20 +402,41 @@ export default function TeamChat() {
         setSelectedProducts((prev) =>
           prev.some((p) => p.id === matchedProd.id)
             ? prev
-            : [...prev, { kind: 'product', id: matchedProd.id, tag: matchedProd.tag, name: matchedProd.shortName }]
+            : [
+                ...prev,
+                {
+                  kind: 'product',
+                  id: matchedProd.id,
+                  tag: matchedProd.tag,
+                  name: matchedProd.shortName,
+                },
+              ]
         );
         setActiveThreadId(LAB_FEED_THREAD_ID);
         textareaRef.current?.focus();
       }
     }
-  }, [searchParams, tasks, dailyReports, phases, users, activeThreadId]);
+  }, [
+    searchParams,
+    tasks,
+    dailyReports,
+    phases,
+    users,
+    activeThreadId,
+    loadingMessages,
+    messages,
+    jumpToMessage,
+    setSearchParams,
+  ]);
 
-  // Single lightweight Firestore real-time subscription ONLY for the currently active thread
+  // Real-time messages listener ONLY for activeThreadId
   useEffect(() => {
     if (!activeThreadId) return;
     setLoadingMessages(true);
     firstSnapshotRef.current = true;
     setVisibleCount(60);
+    setUnseenNewCount(0);
+    setEmojiPickerMsgId(null);
 
     const q = query(collection(db, 'messages'), where('threadId', '==', activeThreadId));
     const unsub = onSnapshot(
@@ -285,9 +448,12 @@ export default function TeamChat() {
 
         if (!firstSnapshotRef.current) {
           const added = snap.docChanges().filter((c) => c.type === 'added');
-          const incomingFromOther = added.some((c) => c.doc.data().createdBy !== myUid);
-          if (incomingFromOther) {
-            playNotificationSound();
+          const incomingOthers = added.filter((c) => c.doc.data().createdBy !== myUid);
+          if (incomingOthers.length > 0) {
+            if (soundEnabled) playNotificationSound();
+            if (!isNearBottomRef.current) {
+              setUnseenNewCount((n) => n + incomingOthers.length);
+            }
           }
         }
         firstSnapshotRef.current = false;
@@ -302,14 +468,94 @@ export default function TeamChat() {
     );
 
     return () => unsub();
+  }, [activeThreadId, myUid, soundEnabled]);
+
+  // Real-time typing indicator listener for activeThreadId
+  useEffect(() => {
+    if (!activeThreadId || !myUid) return;
+    const qTyping = query(collection(db, 'typing'), where('threadId', '==', activeThreadId));
+    const unsub = onSnapshot(
+      qTyping,
+      (snap) => {
+        const now = Date.now();
+        const active: Array<{ uid: string; name: string }> = [];
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          if (data.uid && data.uid !== myUid && data.isTyping) {
+            const ts = typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0;
+            if (now - ts < 7000) {
+              active.push({ uid: data.uid, name: data.name || 'Engineer' });
+            }
+          }
+        });
+        setTypingUsers(active);
+      },
+      () => {
+        // Silent fallback if typing collection unavailable
+      }
+    );
+    return () => unsub();
   }, [activeThreadId, myUid]);
 
-  // Scroll to bottom when active thread switches or a new message arrives at the bottom
+  // Periodically prune stale typing indicators locally every 3s
   useEffect(() => {
-    if (!loadingMessages && messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (typingUsers.length === 0) return;
+    const id = setInterval(() => {
+      setTypingUsers((prev) => (prev.length > 0 ? [...prev] : prev));
+    }, 3500);
+    return () => clearInterval(id);
+  }, [typingUsers.length]);
+
+  const clearMyTyping = useCallback(() => {
+    if (!myUid || !activeThreadId) return;
+    if (typingClearTimerRef.current) {
+      clearTimeout(typingClearTimerRef.current);
+      typingClearTimerRef.current = null;
     }
-  }, [messages.length, activeThreadId, loadingMessages]);
+    setDoc(
+      doc(db, 'typing', `${activeThreadId}_${myUid}`),
+      { threadId: activeThreadId, uid: myUid, name: myName, isTyping: false, updatedAtMs: Date.now() },
+      { merge: true }
+    ).catch(() => {});
+  }, [activeThreadId, myUid, myName]);
+
+  const emitMyTyping = useCallback(() => {
+    if (!myUid || !activeThreadId) return;
+    const now = Date.now();
+    if (now - lastTypingEmitRef.current > 2500) {
+      lastTypingEmitRef.current = now;
+      setDoc(
+        doc(db, 'typing', `${activeThreadId}_${myUid}`),
+        { threadId: activeThreadId, uid: myUid, name: myName, isTyping: true, updatedAtMs: now },
+        { merge: true }
+      ).catch(() => {});
+    }
+    if (typingClearTimerRef.current) clearTimeout(typingClearTimerRef.current);
+    typingClearTimerRef.current = setTimeout(() => {
+      clearMyTyping();
+    }, 4000);
+  }, [activeThreadId, myUid, myName, clearMyTyping]);
+
+  useEffect(() => {
+    return () => clearMyTyping();
+  }, [clearMyTyping]);
+
+  // Auto-scroll when near bottom or switching threads
+  useEffect(() => {
+    if (!loadingMessages && isNearBottomRef.current) {
+      scrollToBottom(true);
+    }
+  }, [messages.length, activeThreadId, loadingMessages, scrollToBottom]);
+
+  const handleFeedScroll = () => {
+    const el = feedScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distFromBottom < 110;
+    isNearBottomRef.current = near;
+    setIsNearBottom(near);
+    if (near) setUnseenNewCount(0);
+  };
 
   const isDm = isDmThreadId(activeThreadId);
   const dmPeerId = useMemo(
@@ -318,23 +564,68 @@ export default function TeamChat() {
   );
   const dmPeer = useMemo(() => resolveChatUser(users, dmPeerId), [users, dmPeerId]);
 
-  const pinnedMessages = useMemo(
-    () => messages.filter((m) => m.pinned),
-    [messages]
-  );
+  // Live filter counts & drawer collections
+  const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
+  const p0Messages = useMemo(() => messages.filter((m) => isMessageP0(m)), [messages]);
+  const sharedFiles = useMemo(() => {
+    const list: Array<{ file: ChatFileAttachment; msg: ChatMessage; senderName: string }> = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      const s = resolveChatUser(users, m.createdBy);
+      const sName = s?.name || s?.email || 'Engineer';
+      for (const a of m.attachments || []) {
+        if (a.kind === 'file') {
+          list.push({ file: a, msg: m, senderName: sName });
+        }
+      }
+    }
+    return list;
+  }, [messages, users]);
 
-  // Filter & search messages
+  const filterCounts = useMemo(() => {
+    const counts: Record<FeedFilter, number> = {
+      all: messages.length,
+      blockers: 0,
+      files: 0,
+      pinned: 0,
+      mentions: 0,
+      spx_smart_switch: 0,
+      spx_home: 0,
+      spx_core_rcu: 0,
+      spx_ir_controller: 0,
+    };
+    const myFirst = myName.split(' ')[0].toLowerCase();
+    for (const m of messages) {
+      if (isMessageP0(m)) counts.blockers += 1;
+      if (m.attachments?.some((a) => a.kind === 'file')) counts.files += 1;
+      if (m.pinned) counts.pinned += 1;
+      if (
+        m.mentions?.includes(myUid) ||
+        (myFirst.length >= 3 && (m.text || '').toLowerCase().includes(`@${myFirst}`))
+      ) {
+        counts.mentions += 1;
+      }
+      for (const pid of getMessageProductIds(m)) {
+        if (pid in counts) counts[pid as FeedFilter] += 1;
+      }
+    }
+    return counts;
+  }, [messages, myUid, myName]);
+
+  // Filtered messages
   const filteredMessages = useMemo(() => {
     const q = messageSearch.trim().toLowerCase();
     return messages.filter((msg) => {
-      if (showPinnedOnlyBanner && !msg.pinned) return false;
       if (!isDm) {
         if (feedFilter === 'blockers' && !isMessageP0(msg)) return false;
         if (feedFilter === 'files' && !msg.attachments?.some((a) => a.kind === 'file')) return false;
         if (feedFilter === 'pinned' && !msg.pinned) return false;
         if (
           feedFilter === 'mentions' &&
-          !(msg.mentions?.includes(myUid) || (msg.text || '').toLowerCase().includes(`@${myName.toLowerCase()}`))
+          !(
+            msg.mentions?.includes(myUid) ||
+            (msg.text || '').toLowerCase().includes(`@${myName.split(' ')[0].toLowerCase()}`)
+          )
         ) {
           return false;
         }
@@ -353,7 +644,9 @@ export default function TeamChat() {
         const hay = [
           msg.text,
           sender?.name,
-          ...(msg.attachments || []).map((a: any) => `${a.name || ''} ${a.title || ''} ${a.userName || ''} ${a.tag || ''}`),
+          ...(msg.attachments || []).map(
+            (a: any) => `${a.name || ''} ${a.title || ''} ${a.userName || ''} ${a.tag || ''}`
+          ),
         ]
           .join(' ')
           .toLowerCase();
@@ -361,14 +654,14 @@ export default function TeamChat() {
       }
       return true;
     });
-  }, [messages, feedFilter, messageSearch, isDm, showPinnedOnlyBanner, myUid, myName, users]);
+  }, [messages, feedFilter, messageSearch, isDm, myUid, myName, users]);
 
   const displayedMessages = useMemo(() => {
     if (filteredMessages.length <= visibleCount) return filteredMessages;
     return filteredMessages.slice(filteredMessages.length - visibleCount);
   }, [filteredMessages, visibleCount]);
 
-  // Autocomplete items calculation
+  // Autocomplete items
   const autocompleteItems = useMemo<AutocompleteItem[]>(() => {
     if (!acMode) return [];
     const q = acQuery.trim().toLowerCase();
@@ -385,7 +678,12 @@ export default function TeamChat() {
       }
       activeMembers
         .filter((u) => u.uid !== myUid)
-        .filter((u) => !q || String(u.name || '').toLowerCase().includes(q) || String(u.role || '').toLowerCase().includes(q))
+        .filter(
+          (u) =>
+            !q ||
+            String(u.name || '').toLowerCase().includes(q) ||
+            String(u.role || '').toLowerCase().includes(q)
+        )
         .slice(0, 8)
         .forEach((u) => {
           items.push({
@@ -399,7 +697,6 @@ export default function TeamChat() {
       return items;
     }
 
-    // '#' mode: Products + Active Tasks + Recent Reports
     const items: AutocompleteItem[] = [];
     CHAT_PRODUCTS.filter(
       (p) =>
@@ -465,8 +762,9 @@ export default function TeamChat() {
     const val = e.target.value;
     const caret = e.target.selectionStart ?? val.length;
     setDraftText(val);
+    if (val.trim()) emitMyTyping();
+    else clearMyTyping();
 
-    // Detect active @ or # trigger right before cursor
     const textBeforeCaret = val.slice(0, caret);
     const match = textBeforeCaret.match(/(?:^|\s)([@#])([^\s@#]{0,30})$/);
     if (match) {
@@ -485,22 +783,26 @@ export default function TeamChat() {
     const after = draftText.slice(caret);
 
     if (item.type === 'everyone') {
-      const next = `${before}@Everyone ${after}`;
-      setDraftText(next);
+      setDraftText(`${before}@Everyone ${after}`);
     } else if (item.type === 'user') {
-      const next = `${before}@${item.label} ${after}`;
-      setDraftText(next);
+      setDraftText(`${before}@${item.label} ${after}`);
     } else if (item.type === 'product') {
-      const next = `${before}#${item.product.tag} ${after}`;
-      setDraftText(next);
+      setDraftText(`${before}#${item.product.tag} ${after}`);
       setSelectedProducts((prev) =>
         prev.some((p) => p.id === item.product.id)
           ? prev
-          : [...prev, { kind: 'product', id: item.product.id, tag: item.product.tag, name: item.product.shortName }]
+          : [
+              ...prev,
+              {
+                kind: 'product',
+                id: item.product.id,
+                tag: item.product.tag,
+                name: item.product.shortName,
+              },
+            ]
       );
     } else if (item.type === 'task') {
-      const next = `${before}${after}`.trimStart();
-      setDraftText(next);
+      setDraftText(`${before}${after}`.trimStart());
       const assignee = resolveChatUser(users, item.task.assignedTo);
       const phase = phases.find((p: any) => p.id === item.task.phaseId);
       setLinkedTasks((prev) =>
@@ -520,8 +822,7 @@ export default function TeamChat() {
             ]
       );
     } else if (item.type === 'report') {
-      const next = `${before}${after}`.trimStart();
-      setDraftText(next);
+      setDraftText(`${before}${after}`.trimStart());
       const author = resolveChatUser(users, item.report.uid || item.report.userId);
       setLinkedReports((prev) =>
         prev.some((x) => x.id === item.report.id)
@@ -557,6 +858,19 @@ export default function TeamChat() {
       if (el) {
         el.focus();
         el.selectionStart = el.selectionEnd = next.length;
+      }
+    }, 0);
+  };
+
+  const applyQuickTemplate = (tpl: (typeof QUICK_TEMPLATES)[number]) => {
+    setDraftText(tpl.text);
+    setIsP0Blocker(tpl.p0 && !isDm);
+    setShowTemplateMenu(false);
+    setTimeout(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.selectionStart = el.selectionEnd = tpl.text.length;
       }
     }, 0);
   };
@@ -622,7 +936,6 @@ export default function TeamChat() {
 
     if (!trimmed && !hasAttachments) return;
 
-    // Auto-extract any #Product tags typed directly in text
     const autoProductMap = new Map<string, ChatProductAttachment>();
     selectedProducts.forEach((p) => autoProductMap.set(p.id, p));
     const hashMatches = trimmed.match(/#[A-Za-z0-9_-]+/g) || [];
@@ -647,11 +960,12 @@ export default function TeamChat() {
     ].slice(0, 10);
 
     const { uids: mentionedUids, everyone } = extractMentionedUidsFromText(trimmed, users, myUid);
-    const finalText = isP0Blocker && !/^\[?\s*P0\s*\]?/i.test(trimmed)
-      ? `[P0] ${trimmed}`
-      : trimmed || (pendingFiles.length > 0 ? `Shared ${pendingFiles.length} file(s)` : 'Shared reference');
+    const finalText =
+      isP0Blocker && !/^\[?\s*P0\s*\]?/i.test(trimmed)
+        ? `[P0] ${trimmed}`
+        : trimmed ||
+          (pendingFiles.length > 0 ? `Shared ${pendingFiles.length} file(s)` : 'Shared reference');
 
-    // Strictly conform to firestore.rules isValidMessageCreate allowed keys!
     const payload: Record<string, any> = {
       text: finalText.slice(0, 10000),
       createdBy: myUid,
@@ -662,18 +976,14 @@ export default function TeamChat() {
       mentions: mentionedUids,
       read: false,
     };
-    if (attachments.length > 0) {
-      payload.attachments = attachments;
-    }
-    if (replyTo?.id) {
-      payload.parentId = replyTo.id;
-    }
+    if (attachments.length > 0) payload.attachments = attachments;
+    if (replyTo?.id) payload.parentId = replyTo.id;
 
     try {
       setIsSending(true);
-      await addDoc(collection(db, 'messages'), payload);
+      clearMyTyping();
+      const docRef = await addDoc(collection(db, 'messages'), payload);
 
-      // Reset composer immediately
       setDraftText('');
       setIsP0Blocker(false);
       setSelectedProducts([]);
@@ -682,6 +992,9 @@ export default function TeamChat() {
       setPendingFiles([]);
       setReplyTo(null);
       setAcMode(null);
+      isNearBottomRef.current = true;
+      setIsNearBottom(true);
+
       if (searchParams.get('refId')) {
         const nextParams = new URLSearchParams(searchParams);
         nextParams.delete('refType');
@@ -690,13 +1003,9 @@ export default function TeamChat() {
         handledRefKeyRef.current = null;
       }
 
-      // 1. Dispatch @Mention or DM notifications (in-app + Web Push)
       const notifyTargets = new Set<string>(mentionedUids);
-      if (isDm && dmPeerId && dmPeerId !== myUid) {
-        notifyTargets.add(dmPeerId);
-      }
+      if (isDm && dmPeerId && dmPeerId !== myUid) notifyTargets.add(dmPeerId);
       if (isP0Blocker && !isDm) {
-        // Also notify admins on P0 blockers
         activeMembers
           .filter((u) => u.role === 'admin' && u.uid !== myUid)
           .forEach((u) => notifyTargets.add(u.uid));
@@ -718,12 +1027,11 @@ export default function TeamChat() {
           senderName: myName,
           title,
           message: finalText,
-          url: `/chat?thread=${encodeURIComponent(activeThreadId)}`,
+          url: `/chat?thread=${encodeURIComponent(activeThreadId)}&msgId=${encodeURIComponent(docRef.id)}`,
           type: isP0Blocker ? 'p0_blocker' : isDm ? 'chat_dm' : 'mention',
         });
       }
 
-      // 2. Optional instant Telegram alert on P0 Blocker
       if (isP0Blocker && sendP0ToTelegram && !isDm) {
         const tgRes = await notifyTelegramP0ChatBlocker({
           senderName: myName,
@@ -745,21 +1053,36 @@ export default function TeamChat() {
     }
   };
 
+  const handleSaveEdit = async (msg: ChatMessage) => {
+    const trimmed = editingText.trim();
+    if (!trimmed || trimmed === msg.text) {
+      setEditingMsgId(null);
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'messages', msg.id), {
+        text: trimmed.slice(0, 10000),
+        editedAt: new Date().toISOString(),
+      });
+      setEditingMsgId(null);
+      toast.success('Message updated');
+    } catch (err) {
+      console.error('Edit failed:', err);
+      toast.error('Could not edit message');
+    }
+  };
+
   const handleToggleReaction = async (msg: ChatMessage, emoji: string) => {
     if (!myUid) return;
+    setEmojiPickerMsgId(null);
     const current = { ...(msg.reactions || {}) };
     const existingList = Array.isArray(current[emoji]) ? [...current[emoji]] : [];
     const idx = existingList.indexOf(myUid);
-    if (idx >= 0) {
-      existingList.splice(idx, 1);
-    } else {
-      existingList.push(myUid);
-    }
-    if (existingList.length === 0) {
-      delete current[emoji];
-    } else {
-      current[emoji] = existingList;
-    }
+    if (idx >= 0) existingList.splice(idx, 1);
+    else existingList.push(myUid);
+
+    if (existingList.length === 0) delete current[emoji];
+    else current[emoji] = existingList;
 
     try {
       await updateDoc(doc(db, 'messages', msg.id), { reactions: current });
@@ -778,6 +1101,14 @@ export default function TeamChat() {
       console.error('Pin update failed:', err);
       toast.error('Could not update pin');
     }
+  };
+
+  const handleCopyMessageLink = (msg: ChatMessage) => {
+    const url = `${window.location.origin}/chat?thread=${encodeURIComponent(activeThreadId)}&msgId=${encodeURIComponent(msg.id)}`;
+    navigator.clipboard?.writeText(url).then(
+      () => toast.success('Message link copied 🔗'),
+      () => toast.error('Could not copy link')
+    );
   };
 
   const handleDeleteMessage = async (msg: ChatMessage) => {
@@ -834,7 +1165,7 @@ export default function TeamChat() {
           users,
           senderUid: myUid,
           senderName: myName,
-          title: `📋 New Task Created from Chat`,
+          title: '📋 New Task Created from Chat',
           message: newTaskTitle.trim(),
           url: `/tasks?taskId=${taskRef.id}`,
           type: 'task_comment',
@@ -866,12 +1197,14 @@ export default function TeamChat() {
         );
       }
       if (part.startsWith('@')) {
-        const isMe = part.toLowerCase().includes(myName.split(' ')[0].toLowerCase()) || /^@(everyone|all|team)$/i.test(part);
+        const isMe =
+          part.toLowerCase().includes(myName.split(' ')[0].toLowerCase()) ||
+          /^@(everyone|all|team)$/i.test(part);
         return (
           <span
             key={idx}
             className={cn(
-              'inline-block px-1.5 py-0.2 rounded font-bold text-[12.5px]',
+              'inline-block px-1.5 py-0.2 rounded-md font-bold text-[12.5px]',
               isMe
                 ? 'bg-amber-100 text-amber-900 border border-amber-300/80'
                 : 'bg-sky-50 text-[#116b96] border border-sky-200/80'
@@ -892,7 +1225,7 @@ export default function TeamChat() {
                 if (!isDm) setFeedFilter(matchedProd.id as FeedFilter);
               }}
               className={cn(
-                'inline-flex items-center px-1.5 py-0.2 rounded text-[11.5px] font-bold border cursor-pointer hover:opacity-80',
+                'inline-flex items-center px-1.5 py-0.2 rounded-md text-[11.5px] font-bold border cursor-pointer hover:opacity-80 transition-opacity',
                 matchedProd.badgeClass
               )}
             >
@@ -906,12 +1239,14 @@ export default function TeamChat() {
   };
 
   const switchThread = (threadId: string) => {
+    clearMyTyping();
     setActiveThreadId(threadId);
     setShowMobileRail(false);
-    setShowPinnedOnlyBanner(false);
     setFeedFilter('all');
+    setEditingMsgId(null);
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('thread', threadId);
+    nextParams.delete('msgId');
     setSearchParams(nextParams, { replace: true });
   };
 
@@ -927,45 +1262,49 @@ export default function TeamChat() {
 
   const activeProductsForTaskModal = useMemo(() => {
     const active = products.filter((p: any) => p.status !== 'On Hold');
-    return active.length > 0
-      ? active
-      : CHAT_PRODUCTS.map((p) => ({ id: p.id, name: p.name }));
+    return active.length > 0 ? active : CHAT_PRODUCTS.map((p) => ({ id: p.id, name: p.name }));
   }, [products]);
 
   return (
-    <div className="h-[calc(100vh-7.5rem)] min-h-[540px] flex bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden relative">
+    <div className="h-[calc(100vh-7.5rem)] min-h-[560px] flex bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden relative">
       {/* Mobile Sidebar Backdrop */}
-      {showMobileRail && (
-        <div
-          className="fixed inset-0 bg-slate-900/40 z-30 md:hidden"
-          onClick={() => setShowMobileRail(false)}
-        />
-      )}
+      <AnimatePresence>
+        {showMobileRail && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] z-30 md:hidden"
+            onClick={() => setShowMobileRail(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Left Channel + DM Rail */}
       <aside
         className={cn(
-          'w-64 lg:w-72 shrink-0 bg-[#0B1221] text-slate-200 flex flex-col border-r border-slate-800/90 transition-transform duration-200 z-40',
+          'w-64 lg:w-72 shrink-0 bg-[#070D19] text-slate-200 flex flex-col border-r border-slate-800/90 transition-transform duration-200 z-40',
           'fixed inset-y-0 left-0 md:static md:translate-x-0',
           showMobileRail ? 'translate-x-0' : '-translate-x-full'
         )}
       >
-        <div className="px-4 py-3.5 border-b border-slate-800/90 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-[#2098D0]/20 border border-[#2098D0]/40 flex items-center justify-center text-[#38BDF8]">
+        <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center justify-between bg-gradient-to-r from-[#0B1426] to-[#070D19]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#2098D0]/20 border border-[#2098D0]/40 flex items-center justify-center text-[#38BDF8] shadow-inner">
               <MessageSquare className="w-4 h-4" />
             </div>
             <div>
               <h1 className="text-xs font-extrabold text-white tracking-tight">SPX Team Chat</h1>
-              <p className="text-[10px] text-slate-400">
-                {activeMembers.length} active engineers
+              <p className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                {onlineCount} online • {activeMembers.length} active
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setShowMobileRail(false)}
-            className="p-1 text-slate-400 hover:text-white md:hidden"
+            className="p-1 text-slate-400 hover:text-white md:hidden cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -981,22 +1320,63 @@ export default function TeamChat() {
               type="button"
               onClick={() => switchThread(LAB_FEED_THREAD_ID)}
               className={cn(
-                'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all cursor-pointer',
+                'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all cursor-pointer group',
                 activeThreadId === LAB_FEED_THREAD_ID
-                  ? 'bg-[#2098D0]/20 text-white border border-[#2098D0]/40 shadow-xs'
+                  ? 'bg-gradient-to-r from-[#2098D0]/25 to-[#2098D0]/10 text-white border border-[#2098D0]/45 shadow-sm'
                   : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
               )}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <Hash className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                <div
+                  className={cn(
+                    'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors',
+                    activeThreadId === LAB_FEED_THREAD_ID
+                      ? 'bg-[#2098D0] text-white'
+                      : 'bg-slate-800 text-[#38BDF8]'
+                  )}
+                >
+                  <Hash className="w-4 h-4" />
+                </div>
                 <div className="min-w-0">
                   <p className="text-xs font-bold truncate">Lab Feed</p>
                   <p className="text-[10px] text-slate-400 truncate">
-                    All products • Blockers • Files
+                    All products • P0 • Files
                   </p>
                 </div>
               </div>
+              {activeThreadId === LAB_FEED_THREAD_ID && filterCounts.blockers > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-500 text-white">
+                  {filterCounts.blockers} P0
+                </span>
+              )}
             </button>
+
+            {/* Quick Product Shortcuts */}
+            <div className="mt-2 px-1 flex flex-wrap gap-1">
+              {CHAT_PRODUCTS.map((p) => {
+                const isSelected = activeThreadId === LAB_FEED_THREAD_ID && feedFilter === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      if (activeThreadId !== LAB_FEED_THREAD_ID) switchThread(LAB_FEED_THREAD_ID);
+                      setFeedFilter(isSelected ? 'all' : (p.id as FeedFilter));
+                      setShowMobileRail(false);
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold transition-all cursor-pointer border',
+                      isSelected
+                        ? 'bg-[#2098D0]/25 text-[#5CC2F2] border-[#2098D0]/50'
+                        : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                    )}
+                  >
+                    <span className={cn('w-1.5 h-1.5 rounded-full', p.dotClass)} />
+                    {p.shortName}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Direct Messages */}
@@ -1015,7 +1395,7 @@ export default function TeamChat() {
                 value={memberSearch}
                 onChange={(e) => setMemberSearch(e.target.value)}
                 placeholder="Find engineer..."
-                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2098D0]"
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2098D0] transition-colors"
               />
             </div>
 
@@ -1040,15 +1420,16 @@ export default function TeamChat() {
                       <UserAvatar user={member} sizeClass="w-8 h-8" textClass="text-[11px]" />
                       <span
                         className={cn(
-                          'w-2.5 h-2.5 rounded-full border-2 border-[#0B1221] absolute -bottom-0.5 -right-0.5',
+                          'w-2.5 h-2.5 rounded-full border-2 border-[#070D19] absolute -bottom-0.5 -right-0.5',
                           online ? 'bg-emerald-400' : 'bg-slate-600'
                         )}
                       />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold truncate">{member.name || member.email}</p>
-                      <p className="text-[10px] text-slate-400 capitalize truncate">
-                        {member.role || 'Engineer'}
+                      <p className="text-[10px] text-slate-400 capitalize truncate flex items-center gap-1">
+                        <span>{member.role || 'Engineer'}</span>
+                        {online && <span className="text-emerald-400">• online</span>}
                       </p>
                     </div>
                   </button>
@@ -1059,9 +1440,9 @@ export default function TeamChat() {
         </div>
       </aside>
 
-      {/* Main Conversation Pane */}
+      {/* Center Conversation Workspace */}
       <div
-        className="flex-1 flex flex-col min-w-0 bg-slate-50/40 relative"
+        className="flex-1 flex flex-col min-w-0 bg-gradient-to-b from-slate-50/70 to-slate-50/30 relative"
         onDragOver={(e) => {
           e.preventDefault();
           setIsDraggingOver(true);
@@ -1072,29 +1453,36 @@ export default function TeamChat() {
         onDrop={(e) => {
           e.preventDefault();
           setIsDraggingOver(false);
-          if (e.dataTransfer.files?.length) {
-            handleUploadFiles(e.dataTransfer.files);
-          }
+          if (e.dataTransfer.files?.length) handleUploadFiles(e.dataTransfer.files);
         }}
       >
         {/* Drag Overlay */}
-        {isDraggingOver && (
-          <div className="absolute inset-3 z-30 rounded-2xl border-2 border-dashed border-[#2098D0] bg-sky-50/95 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none">
-            <Paperclip className="w-8 h-8 text-[#2098D0]" />
-            <p className="text-sm font-extrabold text-slate-900">
-              Drop files to upload to Google Drive (Chat Attachments)
-            </p>
-            <p className="text-xs text-slate-500">Images, PDFs, Gerber, Excel, Logs supported</p>
-          </div>
-        )}
+        <AnimatePresence>
+          {isDraggingOver && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              className="absolute inset-3 z-30 rounded-2xl border-2 border-dashed border-[#2098D0] bg-sky-50/95 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none shadow-lg"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-[#2098D0]/15 text-[#2098D0] flex items-center justify-center">
+                <Paperclip className="w-6 h-6" />
+              </div>
+              <p className="text-sm font-extrabold text-slate-900">
+                Drop files to upload to Google Drive (Chat Attachments)
+              </p>
+              <p className="text-xs text-slate-500">Images, PDFs, Gerber, Excel, Logs supported</p>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Top Header */}
-        <header className="px-4 py-3 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <header className="px-4 py-2.5 bg-white/95 backdrop-blur-md border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setShowMobileRail(true)}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 md:hidden"
+              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 md:hidden cursor-pointer"
               aria-label="Open channels"
             >
               <Menu className="w-4 h-4" />
@@ -1102,7 +1490,15 @@ export default function TeamChat() {
 
             {isDm ? (
               <div className="flex items-center gap-2.5 min-w-0">
-                <UserAvatar user={dmPeer} sizeClass="w-8 h-8" textClass="text-[11px]" />
+                <div className="relative">
+                  <UserAvatar user={dmPeer} sizeClass="w-8 h-8" textClass="text-[11px]" />
+                  <span
+                    className={cn(
+                      'w-2.5 h-2.5 rounded-full border-2 border-white absolute -bottom-0.5 -right-0.5',
+                      isUserRecentlyOnline(dmPeer?.lastSeen) ? 'bg-emerald-500' : 'bg-slate-400'
+                    )}
+                  />
+                </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-extrabold text-slate-900 truncate">
                     {dmPeer?.name || dmPeer?.email || 'Direct Message'}
@@ -1113,22 +1509,27 @@ export default function TeamChat() {
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 flex items-center justify-center text-[#2098D0] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2098D0]/20 to-sky-100 border border-sky-200/90 flex items-center justify-center text-[#2098D0] shrink-0">
                   <Hash className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-extrabold text-slate-900 truncate">Lab Feed</h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-extrabold text-slate-900 truncate">Lab Feed</h2>
+                    <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
+                      {messages.length} msgs
+                    </span>
+                  </div>
                   <p className="text-[11px] text-slate-500 truncate">
-                    Use <span className="font-mono font-bold text-slate-700">@</span> to mention engineers &amp;{' '}
-                    <span className="font-mono font-bold text-slate-700">#</span> to tag products, tasks, or reports
+                    <span className="font-mono font-bold text-slate-700">@</span> mention engineers •{' '}
+                    <span className="font-mono font-bold text-slate-700">#</span> tag products, tasks or reports
                   </p>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -1136,32 +1537,70 @@ export default function TeamChat() {
                 value={messageSearch}
                 onChange={(e) => setMessageSearch(e.target.value)}
                 placeholder="Search chat..."
-                className="w-36 sm:w-48 pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700 focus:bg-white focus:outline-none focus:border-[#2098D0]"
+                className="w-32 sm:w-44 pl-8 pr-6 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 focus:bg-white focus:outline-none focus:border-[#2098D0] transition-all"
               />
+              {messageSearch && (
+                <button
+                  type="button"
+                  onClick={() => setMessageSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
 
-            {pinnedMessages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowPinnedOnlyBanner((v) => !v)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer',
-                  showPinnedOnlyBanner
-                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                )}
-                title="Filter pinned messages"
-              >
-                <Pin className="w-3.5 h-3.5" />
-                <span>{pinnedMessages.length}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={toggleSound}
+              className={cn(
+                'p-1.5 rounded-xl border transition-colors cursor-pointer',
+                soundEnabled
+                  ? 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  : 'bg-slate-100 text-slate-400 border-slate-200'
+              )}
+              title={soundEnabled ? 'Mute chat sound' : 'Unmute chat sound'}
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowContextDrawer((v) => !v);
+                if (!showContextDrawer) {
+                  setDrawerTab(pinnedMessages.length > 0 ? 'pinned' : sharedFiles.length > 0 ? 'media' : 'issues');
+                }
+              }}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer',
+                showContextDrawer
+                  ? 'bg-[#0B1221] text-white border-[#0B1221]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              )}
+              title="Toggle Pinned, Media & P0 Panel"
+            >
+              <Info className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Hub</span>
+              {(pinnedMessages.length > 0 || sharedFiles.length > 0) && (
+                <span
+                  className={cn(
+                    'px-1.5 py-0.2 rounded-full text-[10px]',
+                    showContextDrawer
+                      ? 'bg-white/20 text-white'
+                      : 'bg-sky-50 text-[#116b96]'
+                  )}
+                >
+                  {pinnedMessages.length + sharedFiles.length}
+                </span>
+              )}
+            </button>
           </div>
         </header>
 
-        {/* Instant Product & Blocker Filter Bar (only for # Lab Feed) */}
+        {/* Interactive Filter Pills with Live Counts */}
         {!isDm && (
-          <div className="px-4 py-2 bg-white/90 border-b border-slate-200/70 flex items-center gap-1.5 overflow-x-auto shrink-0">
+          <div className="px-4 py-2 bg-white/85 backdrop-blur-xs border-b border-slate-200/70 flex items-center gap-1.5 overflow-x-auto shrink-0">
             {(
               [
                 { id: 'all', label: 'All' },
@@ -1171,40 +1610,59 @@ export default function TeamChat() {
                 { id: 'mentions', label: '@Mentions' },
                 { id: 'pinned', label: '📌 Pinned' },
               ] as Array<{ id: FeedFilter; label: string }>
-            ).map((pill) => (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() => {
-                  setFeedFilter(pill.id);
-                  setShowPinnedOnlyBanner(false);
-                }}
-                className={cn(
-                  'px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-all border cursor-pointer',
-                  feedFilter === pill.id
-                    ? pill.id === 'blockers'
-                      ? 'bg-rose-600 text-white border-rose-600'
-                      : 'bg-[#0B1221] text-white border-[#0B1221]'
-                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                )}
-              >
-                {pill.label}
-              </button>
-            ))}
+            ).map((pill) => {
+              const count = filterCounts[pill.id];
+              const active = feedFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setFeedFilter(pill.id)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-all border cursor-pointer active:scale-95',
+                    active
+                      ? pill.id === 'blockers'
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                        : 'bg-[#070D19] text-white border-[#070D19] shadow-xs'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  )}
+                >
+                  <span>{pill.label}</span>
+                  {count > 0 && pill.id !== 'all' && (
+                    <span
+                      className={cn(
+                        'px-1.5 py-0.2 rounded-full text-[9px] font-extrabold tabular-nums',
+                        active
+                          ? 'bg-white/20 text-white'
+                          : pill.id === 'blockers'
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-slate-200/80 text-slate-700'
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
 
         {/* Messages Feed */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        <div
+          ref={feedScrollRef}
+          onScroll={handleFeedScroll}
+          className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5 relative"
+        >
           {loadingMessages ? (
-            <div className="flex flex-col items-center justify-center py-20 gap-2 text-slate-400">
+            <div className="flex flex-col items-center justify-center py-20 gap-2.5 text-slate-400">
               <Loader2 className="w-6 h-6 animate-spin text-[#2098D0]" />
               <span className="text-xs font-semibold">Loading conversation...</span>
             </div>
           ) : displayedMessages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 text-center max-w-sm mx-auto">
-              <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200/80 flex items-center justify-center text-[#2098D0] mb-3">
-                <MessageSquare className="w-6 h-6" />
+            <div className="flex flex-col items-center justify-center py-14 text-center max-w-md mx-auto">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-100 to-indigo-50 border border-sky-200/80 flex items-center justify-center text-[#2098D0] mb-3 shadow-xs">
+                <MessageSquare className="w-7 h-7" />
               </div>
               <p className="text-sm font-extrabold text-slate-800">
                 {feedFilter !== 'all' || messageSearch
@@ -1216,8 +1674,23 @@ export default function TeamChat() {
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                 {feedFilter !== 'all' || messageSearch
                   ? 'Try clearing the filter or search query.'
-                  : 'Mention engineers with @, tag products or tasks with #, paste screenshots with Ctrl+V, or flag urgent P0 blockers.'}
+                  : 'Kick off a discussion with a template below, or type @ to mention an engineer and # to tag a product, task, or report.'}
               </p>
+
+              {feedFilter === 'all' && !messageSearch && !isDm && (
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {QUICK_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyQuickTemplate(tpl)}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-xs font-bold text-slate-700 hover:text-[#116b96] shadow-2xs transition-all cursor-pointer active:scale-95"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -1226,18 +1699,36 @@ export default function TeamChat() {
                   <button
                     type="button"
                     onClick={() => setVisibleCount((c) => c + 50)}
-                    className="px-3 py-1 rounded-full text-[11px] font-bold bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer shadow-2xs"
+                    className="px-3.5 py-1.5 rounded-full text-[11px] font-bold bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer shadow-2xs transition-all active:scale-95"
                   >
                     Load older messages ({filteredMessages.length - displayedMessages.length} more)
                   </button>
                 </div>
               )}
 
-              {displayedMessages.map((msg) => {
+              {displayedMessages.map((msg, idx) => {
+                const prevMsg = idx > 0 ? displayedMessages[idx - 1] : null;
+                const msgDate = msg.createdAt ? new Date(msg.createdAt) : null;
+                const prevDate = prevMsg?.createdAt ? new Date(prevMsg.createdAt) : null;
+                const showDateDivider =
+                  msgDate && (!prevDate || !isSameDay(msgDate, prevDate));
+
                 const sender = resolveChatUser(users, msg.createdBy);
                 const senderName = sender?.name || sender?.email || 'Engineer';
                 const isMine = msg.createdBy === myUid;
                 const p0 = isMessageP0(msg);
+                const isGrouped =
+                  !showDateDivider &&
+                  !p0 &&
+                  !msg.parentId &&
+                  !msg.pinned &&
+                  prevMsg &&
+                  !isMessageP0(prevMsg) &&
+                  prevMsg.createdBy === msg.createdBy &&
+                  msgDate &&
+                  prevDate &&
+                  msgDate.getTime() - prevDate.getTime() < 5 * 60 * 1000;
+
                 const parentMsg = msg.parentId
                   ? messages.find((m) => m.id === msg.parentId)
                   : undefined;
@@ -1260,333 +1751,474 @@ export default function TeamChat() {
                 const reactionEntries = Object.entries(msg.reactions || {}).filter(
                   ([, uids]) => Array.isArray(uids) && uids.length > 0
                 );
+                const isHighlighted = highlightedMsgId === msg.id;
 
                 return (
-                  <div
-                    key={msg.id}
-                    className={cn(
-                      'group relative rounded-2xl p-3.5 transition-all border',
-                      p0
-                        ? 'bg-rose-50/70 border-rose-300/90 border-l-4 border-l-rose-600'
-                        : msg.pinned
-                          ? 'bg-amber-50/50 border-amber-200/90'
-                          : isMine
-                            ? 'bg-white border-sky-200/80 shadow-2xs'
-                            : 'bg-white border-slate-200/80 shadow-2xs'
+                  <React.Fragment key={msg.id}>
+                    {showDateDivider && (
+                      <div className="flex items-center gap-3 py-2">
+                        <div className="flex-1 h-px bg-slate-200/80" />
+                        <span className="px-3 py-0.5 rounded-full bg-white border border-slate-200/90 text-[10px] font-extrabold text-slate-500 shadow-2xs">
+                          {formatDayDivider(msg.createdAt)}
+                        </span>
+                        <div className="flex-1 h-px bg-slate-200/80" />
+                      </div>
                     )}
-                  >
-                    {/* Hover Quick Action Bar */}
-                    <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-3 right-3 flex items-center gap-0.5 bg-white border border-slate-200 rounded-xl shadow-md px-1.5 py-0.5 z-10">
-                      {QUICK_REACTIONS.slice(0, 4).map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          onClick={() => handleToggleReaction(msg, emoji)}
-                          className="p-1 hover:bg-slate-100 rounded-lg text-xs cursor-pointer"
-                          title={`React ${emoji}`}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                      <div className="w-px h-3.5 bg-slate-200 mx-0.5" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReplyTo(msg);
-                          textareaRef.current?.focus();
-                        }}
-                        className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
-                        title="Reply"
-                      >
-                        <Reply className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openCreateTaskFromMessage(msg)}
-                        className="p-1 text-slate-500 hover:text-[#2098D0] hover:bg-sky-50 rounded-lg cursor-pointer"
-                        title="Create Task from message"
-                      >
-                        <CheckSquare className="w-3.5 h-3.5" />
-                      </button>
-                      {(isAdmin || isMine) && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePin(msg)}
-                            className={cn(
-                              'p-1 rounded-lg cursor-pointer',
-                              msg.pinned
-                                ? 'text-amber-600 bg-amber-50'
-                                : 'text-slate-500 hover:text-amber-600 hover:bg-amber-50'
-                            )}
-                            title={msg.pinned ? 'Unpin' : 'Pin decision'}
-                          >
-                            <Pin className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMessage(msg)}
-                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
+
+                    <motion.div
+                      ref={(el) => {
+                        msgRefs.current[msg.id] = el;
+                      }}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.16 }}
+                      className={cn(
+                        'group relative rounded-2xl transition-all border',
+                        isGrouped ? 'px-3.5 py-2 -mt-1.5' : 'p-3.5',
+                        isHighlighted && 'ring-2 ring-[#2098D0] bg-sky-50/60 border-sky-300',
+                        !isHighlighted &&
+                          (p0
+                            ? 'bg-rose-50/75 border-rose-300/90 border-l-4 border-l-rose-600 shadow-xs'
+                            : msg.pinned
+                              ? 'bg-amber-50/55 border-amber-200/90'
+                              : isMine
+                                ? 'bg-white border-sky-200/75 hover:border-sky-300/90 shadow-2xs'
+                                : 'bg-white border-slate-200/80 hover:border-slate-300/90 shadow-2xs')
                       )}
-                    </div>
-
-                    <div className="flex items-start gap-3">
-                      <UserAvatar user={sender || { name: senderName }} sizeClass="w-8 h-8" textClass="text-[11px]" />
-                      <div className="flex-1 min-w-0">
-                        {/* Header row */}
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-xs font-extrabold text-slate-900">
-                            {senderName}
-                          </span>
-                          {sender?.role && (
-                            <span className="text-[10px] font-bold uppercase px-1.5 py-0.2 rounded bg-slate-100 text-slate-500">
-                              {sender.role}
-                            </span>
-                          )}
-                          <span className="text-[10px] text-slate-400 font-medium">
-                            {formatChatTime(msg.createdAt)}
-                          </span>
-                          {p0 && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white">
-                              <AlertTriangle className="w-2.5 h-2.5" />
-                              P0 Blocker
-                            </span>
-                          )}
-                          {msg.pinned && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                              <Pin className="w-2.5 h-2.5" />
-                              Pinned
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Quoted Reply Preview */}
-                        {parentMsg && (
-                          <div className="mt-1.5 mb-2 pl-2.5 py-1 border-l-2 border-slate-300 bg-slate-100/70 rounded-r-lg text-[11px] text-slate-600">
-                            <span className="font-bold text-slate-800 mr-1.5">
-                              {parentSender?.name || 'Engineer'}:
-                            </span>
-                            <span className="line-clamp-1">{parentMsg.text}</span>
-                          </div>
-                        )}
-
-                        {/* Product Pills */}
-                        {productAtts.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                            {productAtts.map((prod) => {
-                              const def = matchProductByTagOrId(prod.id);
-                              return (
-                                <button
-                                  key={prod.id}
-                                  type="button"
-                                  onClick={() => {
-                                    if (!isDm) setFeedFilter(prod.id as FeedFilter);
-                                  }}
-                                  className={cn(
-                                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border cursor-pointer hover:opacity-80',
-                                    def?.badgeClass || 'bg-slate-100 text-slate-700 border-slate-200'
-                                  )}
-                                >
-                                  <Package className="w-2.5 h-2.5" />
-                                  {prod.name}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Message Body */}
-                        {msg.text && (
-                          <p className="mt-1.5 text-[13px] text-slate-800 whitespace-pre-wrap leading-relaxed break-words">
-                            {renderMessageText(msg.text)}
-                          </p>
-                        )}
-
-                        {/* Linked Task Cards */}
-                        {taskAtts.length > 0 && (
-                          <div className="mt-2.5 space-y-1.5">
-                            {taskAtts.map((t) => (
-                              <button
-                                key={t.id}
-                                type="button"
-                                onClick={() => navigate(`/tasks?taskId=${encodeURIComponent(t.id)}`)}
-                                className="w-full sm:w-auto sm:min-w-[280px] max-w-md flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 hover:bg-sky-50/70 border border-slate-200/90 hover:border-sky-300 text-left transition-colors cursor-pointer"
-                              >
-                                <div className="flex items-start gap-2.5 min-w-0">
-                                  <div className="w-7 h-7 rounded-lg bg-[#2098D0]/15 text-[#2098D0] flex items-center justify-center shrink-0 mt-0.5">
-                                    <CheckSquare className="w-3.5 h-3.5" />
-                                  </div>
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-bold text-slate-900 truncate">
-                                      {t.title}
-                                    </p>
-                                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] font-semibold text-slate-500">
-                                      <span>{t.status || 'Open'}</span>
-                                      {t.priority && (
-                                        <>
-                                          <span>•</span>
-                                          <span
-                                            className={
-                                              t.priority === 'High' || t.priority === 'Critical'
-                                                ? 'text-rose-600 font-bold'
-                                                : ''
-                                            }
-                                          >
-                                            {t.priority}
-                                          </span>
-                                        </>
-                                      )}
-                                      {t.assignedToName && (
-                                        <>
-                                          <span>•</span>
-                                          <span>{t.assignedToName}</span>
-                                        </>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-                                <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* Linked Daily Report Cards */}
-                        {reportAtts.length > 0 && (
-                          <div className="mt-2.5 space-y-1.5">
-                            {reportAtts.map((r) => (
-                              <button
-                                key={r.id}
-                                type="button"
-                                onClick={() => navigate('/reports')}
-                                className="w-full sm:w-auto sm:min-w-[280px] max-w-md flex items-center justify-between gap-3 p-2.5 rounded-xl bg-indigo-50/40 hover:bg-indigo-50 border border-indigo-200/80 text-left transition-colors cursor-pointer"
-                              >
-                                <div className="flex items-start gap-2.5 min-w-0">
-                                  <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
-                                    <FileText className="w-3.5 h-3.5" />
-                                  </div>
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-bold text-slate-900 truncate">
-                                      Daily Report • {r.userName} ({r.date})
-                                    </p>
-                                    {r.snippet && (
-                                      <p className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
-                                        {r.snippet}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                                <ExternalLink className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* File & Image Attachments */}
-                        {fileAtts.length > 0 && (
-                          <div className="mt-2.5 flex flex-wrap gap-2.5">
-                            {fileAtts.map((f) => {
-                              const isImage =
-                                f.mimeType?.startsWith('image/') ||
-                                /\.(png|jpe?g|gif|webp)$/i.test(f.name || '');
-                              const imgSrc = f.previewUrl || f.url;
-                              if (isImage && imgSrc) {
-                                return (
-                                  <div
-                                    key={f.id}
-                                    className="group/img relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 max-w-[260px]"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setLightboxImage({
-                                          url: imgSrc,
-                                          name: f.name,
-                                          webViewLink: f.webViewLink,
-                                        })
-                                      }
-                                      className="block cursor-zoom-in"
-                                    >
-                                      <img
-                                        src={imgSrc}
-                                        alt={f.name}
-                                        loading="lazy"
-                                        className="max-h-48 w-auto object-cover"
-                                      />
-                                    </button>
-                                    <div className="px-2.5 py-1.5 bg-white/95 border-t border-slate-200/80 flex items-center justify-between gap-2">
-                                      <span className="text-[10px] font-semibold text-slate-600 truncate">
-                                        {f.name}
-                                      </span>
-                                      <a
-                                        href={imgSrc}
-                                        download={f.name}
-                                        className="text-slate-400 hover:text-[#2098D0]"
-                                        title="Download"
-                                      >
-                                        <Download className="w-3.5 h-3.5" />
-                                      </a>
-                                    </div>
-                                  </div>
-                                );
-                              }
-
-                              return (
-                                <a
-                                  key={f.id}
-                                  href={f.webViewLink || f.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 max-w-xs transition-colors"
-                                >
-                                  <Paperclip className="w-4 h-4 text-[#2098D0] shrink-0" />
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-bold text-slate-800 truncate">
-                                      {f.name}
-                                    </p>
-                                    <p className="text-[10px] text-slate-500">
-                                      {f.size ? formatFileSize(f.size) : 'Google Drive file'}
-                                    </p>
-                                  </div>
-                                  <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                </a>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Reactions Row */}
-                        {reactionEntries.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                            {reactionEntries.map(([emoji, uids]) => {
-                              const reacted = uids.includes(myUid);
-                              return (
+                    >
+                      {/* Hover Quick Action Bar */}
+                      <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-all absolute -top-3.5 right-3 flex items-center gap-0.5 bg-white border border-slate-200 rounded-xl shadow-lg px-1.5 py-0.5 z-20">
+                        {QUICK_REACTIONS.slice(0, 4).map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => handleToggleReaction(msg, emoji)}
+                            className="p-1 hover:bg-slate-100 hover:scale-125 rounded-lg text-xs transition-transform cursor-pointer"
+                            title={`React ${emoji}`}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEmojiPickerMsgId((cur) => (cur === msg.id ? null : msg.id))
+                            }
+                            className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+                            title="More reactions"
+                          >
+                            <SmilePlus className="w-3.5 h-3.5" />
+                          </button>
+                          {emojiPickerMsgId === msg.id && (
+                            <div className="absolute right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 grid grid-cols-5 gap-1 z-30 w-44">
+                              {EXTENDED_REACTIONS.map((emoji) => (
                                 <button
                                   key={emoji}
                                   type="button"
                                   onClick={() => handleToggleReaction(msg, emoji)}
-                                  className={cn(
-                                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border transition-colors cursor-pointer',
-                                    reacted
-                                      ? 'bg-sky-50 text-[#116b96] border-sky-300'
-                                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                                  )}
+                                  className="p-1 hover:bg-slate-100 hover:scale-125 rounded-lg text-sm transition-transform cursor-pointer"
                                 >
-                                  <span>{emoji}</span>
-                                  <span>{uids.length}</span>
+                                  {emoji}
                                 </button>
-                              );
-                            })}
-                          </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="w-px h-3.5 bg-slate-200 mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyTo(msg);
+                            textareaRef.current?.focus();
+                          }}
+                          className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+                          title="Reply"
+                        >
+                          <Reply className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openCreateTaskFromMessage(msg)}
+                          className="p-1 text-slate-500 hover:text-[#2098D0] hover:bg-sky-50 rounded-lg cursor-pointer"
+                          title="Convert to Task"
+                        >
+                          <CheckSquare className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessageLink(msg)}
+                          className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+                          title="Copy link to message"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        {isMine && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMsgId(msg.id);
+                              setEditingText(msg.text || '');
+                            }}
+                            className="p-1 text-slate-500 hover:text-[#2098D0] hover:bg-sky-50 rounded-lg cursor-pointer"
+                            title="Edit message"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {(isAdmin || isMine) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePin(msg)}
+                              className={cn(
+                                'p-1 rounded-lg cursor-pointer',
+                                msg.pinned
+                                  ? 'text-amber-600 bg-amber-50'
+                                  : 'text-slate-500 hover:text-amber-600 hover:bg-amber-50'
+                              )}
+                              title={msg.pinned ? 'Unpin' : 'Pin decision'}
+                            >
+                              <Pin className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMessage(msg)}
+                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
                         )}
                       </div>
-                    </div>
-                  </div>
+
+                      <div className="flex items-start gap-3">
+                        {isGrouped ? (
+                          <div className="w-8 shrink-0 text-[9px] font-semibold text-slate-400 opacity-0 group-hover:opacity-100 text-right pt-0.5 select-none">
+                            {formatChatTime(msg.createdAt)}
+                          </div>
+                        ) : (
+                          <UserAvatar
+                            user={sender || { name: senderName }}
+                            sizeClass="w-8 h-8"
+                            textClass="text-[11px]"
+                          />
+                        )}
+
+                        <div className="flex-1 min-w-0">
+                          {!isGrouped && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                {senderName}
+                              </span>
+                              {sender?.role && (
+                                <span className="text-[10px] font-bold uppercase px-1.5 py-0.2 rounded bg-slate-100 text-slate-500">
+                                  {sender.role}
+                                </span>
+                              )}
+                              <span className="text-[10px] text-slate-400 font-medium">
+                                {formatChatTime(msg.createdAt)}
+                              </span>
+                              {msg.editedAt && (
+                                <span className="text-[10px] italic text-slate-400">(edited)</span>
+                              )}
+                              {p0 && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white shadow-2xs">
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  P0 Blocker
+                                </span>
+                              )}
+                              {msg.pinned && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                                  <Pin className="w-2.5 h-2.5" />
+                                  Pinned
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Clickable Quoted Reply Preview */}
+                          {parentMsg && (
+                            <button
+                              type="button"
+                              onClick={() => jumpToMessage(parentMsg.id)}
+                              className="mt-1.5 mb-2 w-full text-left pl-2.5 pr-2 py-1.5 border-l-2 border-[#2098D0] bg-slate-100/80 hover:bg-sky-50 rounded-r-lg text-[11px] text-slate-600 transition-colors cursor-pointer"
+                            >
+                              <span className="font-bold text-slate-800 mr-1.5">
+                                ↩ {parentSender?.name || 'Engineer'}:
+                              </span>
+                              <span className="line-clamp-1">{parentMsg.text}</span>
+                            </button>
+                          )}
+
+                          {/* Product Pills */}
+                          {productAtts.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                              {productAtts.map((prod) => {
+                                const def = matchProductByTagOrId(prod.id);
+                                return (
+                                  <button
+                                    key={prod.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (!isDm) setFeedFilter(prod.id as FeedFilter);
+                                    }}
+                                    className={cn(
+                                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border cursor-pointer hover:opacity-80 active:scale-95 transition-all',
+                                      def?.badgeClass ||
+                                        'bg-slate-100 text-slate-700 border-slate-200'
+                                    )}
+                                  >
+                                    <Package className="w-2.5 h-2.5" />
+                                    {prod.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Message Body or Inline Editor */}
+                          {editingMsgId === msg.id ? (
+                            <div className="mt-1.5 space-y-1.5">
+                              <textarea
+                                rows={2}
+                                autoFocus
+                                value={editingText}
+                                onChange={(e) => setEditingText(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handleSaveEdit(msg);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingMsgId(null);
+                                  }
+                                }}
+                                className="w-full rounded-xl border border-[#2098D0] px-3 py-2 text-xs text-slate-800 focus:outline-none bg-white"
+                              />
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEdit(msg)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#2098D0] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3" /> Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingMsgId(null)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-bold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            msg.text && (
+                              <p
+                                className={cn(
+                                  'text-[13px] text-slate-800 whitespace-pre-wrap leading-relaxed break-words',
+                                  isGrouped ? 'mt-0' : 'mt-1.5'
+                                )}
+                              >
+                                {renderMessageText(msg.text)}
+                                {isGrouped && msg.editedAt && (
+                                  <span className="ml-1.5 text-[10px] italic text-slate-400">
+                                    (edited)
+                                  </span>
+                                )}
+                              </p>
+                            )
+                          )}
+
+                          {/* Linked Task Cards */}
+                          {taskAtts.length > 0 && (
+                            <div className="mt-2.5 space-y-1.5">
+                              {taskAtts.map((t) => (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() =>
+                                    navigate(`/tasks?taskId=${encodeURIComponent(t.id)}`)
+                                  }
+                                  className="w-full sm:w-auto sm:min-w-[280px] max-w-md flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 hover:bg-sky-50/70 border border-slate-200/90 hover:border-sky-300 text-left transition-all cursor-pointer group/card"
+                                >
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <div className="w-7 h-7 rounded-lg bg-[#2098D0]/15 text-[#2098D0] flex items-center justify-center shrink-0 mt-0.5">
+                                      <CheckSquare className="w-3.5 h-3.5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-bold text-slate-900 truncate group-hover/card:text-[#116b96]">
+                                        {t.title}
+                                      </p>
+                                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] font-semibold text-slate-500">
+                                        <span>{t.status || 'Open'}</span>
+                                        {t.priority && (
+                                          <>
+                                            <span>•</span>
+                                            <span
+                                              className={
+                                                t.priority === 'High' || t.priority === 'Critical'
+                                                  ? 'text-rose-600 font-bold'
+                                                  : ''
+                                              }
+                                            >
+                                              {t.priority}
+                                            </span>
+                                          </>
+                                        )}
+                                        {t.assignedToName && (
+                                          <>
+                                            <span>•</span>
+                                            <span>{t.assignedToName}</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover/card:text-[#2098D0] shrink-0" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Linked Daily Report Cards */}
+                          {reportAtts.length > 0 && (
+                            <div className="mt-2.5 space-y-1.5">
+                              {reportAtts.map((r) => (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  onClick={() => navigate('/reports')}
+                                  className="w-full sm:w-auto sm:min-w-[280px] max-w-md flex items-center justify-between gap-3 p-2.5 rounded-xl bg-indigo-50/45 hover:bg-indigo-50 border border-indigo-200/80 text-left transition-all cursor-pointer"
+                                >
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
+                                      <FileText className="w-3.5 h-3.5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-bold text-slate-900 truncate">
+                                        Daily Report • {r.userName} ({r.date})
+                                      </p>
+                                      {r.snippet && (
+                                        <p className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
+                                          {r.snippet}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <ExternalLink className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* File & Image Attachments */}
+                          {fileAtts.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap gap-2.5">
+                              {fileAtts.map((f) => {
+                                const isImage =
+                                  f.mimeType?.startsWith('image/') ||
+                                  /\.(png|jpe?g|gif|webp)$/i.test(f.name || '');
+                                const imgSrc = f.previewUrl || f.url;
+                                if (isImage && imgSrc) {
+                                  return (
+                                    <div
+                                      key={f.id}
+                                      className="group/img relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 max-w-[260px] shadow-2xs"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            url: imgSrc,
+                                            name: f.name,
+                                            webViewLink: f.webViewLink,
+                                          })
+                                        }
+                                        className="block cursor-zoom-in overflow-hidden"
+                                      >
+                                        <img
+                                          src={imgSrc}
+                                          alt={f.name}
+                                          loading="lazy"
+                                          className="max-h-48 w-auto object-cover group-hover/img:scale-[1.02] transition-transform duration-200"
+                                        />
+                                      </button>
+                                      <div className="px-2.5 py-1.5 bg-white/95 border-t border-slate-200/80 flex items-center justify-between gap-2">
+                                        <span className="text-[10px] font-semibold text-slate-600 truncate">
+                                          {f.name}
+                                        </span>
+                                        <a
+                                          href={imgSrc}
+                                          download={f.name}
+                                          className="text-slate-400 hover:text-[#2098D0]"
+                                          title="Download"
+                                        >
+                                          <Download className="w-3.5 h-3.5" />
+                                        </a>
+                                      </div>
+                                    </div>
+                                  );
+                                }
+
+                                return (
+                                  <a
+                                    key={f.id}
+                                    href={f.webViewLink || f.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 hover:bg-sky-50/70 border border-slate-200/90 hover:border-sky-300 max-w-xs transition-all"
+                                  >
+                                    <Paperclip className="w-4 h-4 text-[#2098D0] shrink-0" />
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-bold text-slate-800 truncate">
+                                        {f.name}
+                                      </p>
+                                      <p className="text-[10px] text-slate-500">
+                                        {f.size ? formatFileSize(f.size) : 'Google Drive file'}
+                                      </p>
+                                    </div>
+                                    <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Interactive Reactions Row */}
+                          {reactionEntries.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                              {reactionEntries.map(([emoji, uids]) => {
+                                const reacted = uids.includes(myUid);
+                                const reactorNames = uids
+                                  .map((id) => resolveChatUser(users, id)?.name || 'Engineer')
+                                  .join(', ');
+                                return (
+                                  <motion.button
+                                    key={emoji}
+                                    whileTap={{ scale: 0.9 }}
+                                    type="button"
+                                    title={reactorNames}
+                                    onClick={() => handleToggleReaction(msg, emoji)}
+                                    className={cn(
+                                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border transition-colors cursor-pointer',
+                                      reacted
+                                        ? 'bg-sky-50 text-[#116b96] border-sky-300 shadow-2xs'
+                                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                    )}
+                                  >
+                                    <span>{emoji}</span>
+                                    <span className="tabular-nums">{uids.length}</span>
+                                  </motion.button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  </React.Fragment>
                 );
               })}
               <div ref={messagesEndRef} />
@@ -1594,75 +2226,123 @@ export default function TeamChat() {
           )}
         </div>
 
+        {/* Floating Jump-to-Latest Pill when scrolled up */}
+        <AnimatePresence>
+          {!isNearBottom && (
+            <motion.button
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              type="button"
+              onClick={() => scrollToBottom(true)}
+              className="absolute bottom-36 right-5 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#070D19] text-white text-xs font-bold shadow-lg hover:bg-slate-800 cursor-pointer border border-slate-700"
+            >
+              <ArrowDown className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <span>
+                {unseenNewCount > 0 ? `${unseenNewCount} new message${unseenNewCount > 1 ? 's' : ''}` : 'Jump to latest'}
+              </span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        {/* Live Typing Indicator Bar */}
+        <AnimatePresence>
+          {typingUsers.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="px-4 py-1 bg-slate-50/95 border-t border-slate-100 flex items-center gap-2 text-[11px] font-semibold text-slate-500"
+            >
+              <span className="inline-flex gap-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2098D0] animate-bounce [animation-delay:-0.2s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2098D0] animate-bounce [animation-delay:-0.1s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2098D0] animate-bounce" />
+              </span>
+              <span>
+                {typingUsers.map((t) => t.name).join(', ')}{' '}
+                {typingUsers.length === 1 ? 'is' : 'are'} typing...
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Smart Composer */}
         <div className="bg-white border-t border-slate-200/90 px-4 py-3 shrink-0 relative">
           {/* Floating @ / # Autocomplete Popover */}
-          {acMode && autocompleteItems.length > 0 && (
-            <div className="absolute bottom-full left-4 right-4 sm:right-auto sm:w-96 mb-2 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-30">
-              <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                <span>
-                  {acMode === '@' ? 'Mention Engineer' : 'Tag Product, Task or Report'}
-                </span>
-                <span className="font-mono">↑↓ Enter</span>
-              </div>
-              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-                {autocompleteItems.map((item, i) => (
-                  <button
-                    key={`${item.type}-${item.id}`}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      applyAutocompleteItem(item);
-                    }}
-                    className={cn(
-                      'w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer',
-                      i === acIndex ? 'bg-sky-50' : 'hover:bg-slate-50'
-                    )}
-                  >
-                    {item.type === 'everyone' && (
-                      <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                        <Users className="w-3.5 h-3.5" />
+          <AnimatePresence>
+            {acMode && autocompleteItems.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 6 }}
+                className="absolute bottom-full left-4 right-4 sm:right-auto sm:w-96 mb-2 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-30"
+              >
+                <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  <span>
+                    {acMode === '@' ? 'Mention Engineer' : 'Tag Product, Task or Report'}
+                  </span>
+                  <span className="font-mono">↑↓ Enter</span>
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                  {autocompleteItems.map((item, i) => (
+                    <button
+                      key={`${item.type}-${item.id}`}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applyAutocompleteItem(item);
+                      }}
+                      className={cn(
+                        'w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer',
+                        i === acIndex ? 'bg-sky-50' : 'hover:bg-slate-50'
+                      )}
+                    >
+                      {item.type === 'everyone' && (
+                        <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                          <Users className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+                      {item.type === 'user' && (
+                        <UserAvatar user={item.user} sizeClass="w-7 h-7" textClass="text-[10px]" />
+                      )}
+                      {item.type === 'product' && (
+                        <div className="w-7 h-7 rounded-lg bg-sky-100 text-[#2098D0] flex items-center justify-center shrink-0">
+                          <Package className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+                      {item.type === 'task' && (
+                        <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                          <CheckSquare className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+                      {item.type === 'report' && (
+                        <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                          <FileText className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-slate-900 truncate">{item.label}</p>
+                        <p className="text-[10px] text-slate-500 truncate capitalize">
+                          {item.subtitle}
+                        </p>
                       </div>
-                    )}
-                    {item.type === 'user' && (
-                      <UserAvatar user={item.user} sizeClass="w-7 h-7" textClass="text-[10px]" />
-                    )}
-                    {item.type === 'product' && (
-                      <div className="w-7 h-7 rounded-lg bg-sky-100 text-[#2098D0] flex items-center justify-center shrink-0">
-                        <Package className="w-3.5 h-3.5" />
-                      </div>
-                    )}
-                    {item.type === 'task' && (
-                      <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <CheckSquare className="w-3.5 h-3.5" />
-                      </div>
-                    )}
-                    {item.type === 'report' && (
-                      <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                        <FileText className="w-3.5 h-3.5" />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-slate-900 truncate">{item.label}</p>
-                      <p className="text-[10px] text-slate-500 truncate capitalize">
-                        {item.subtitle}
-                      </p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Reply Banner */}
           {replyTo && (
-            <div className="mb-2 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+            <div className="mb-2 px-3 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200/90 flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <Reply className="w-3.5 h-3.5 text-[#2098D0] shrink-0" />
-                <span className="font-bold text-slate-700 shrink-0">
+                <span className="font-bold text-slate-800 shrink-0">
                   Replying to {resolveChatUser(users, replyTo.createdBy)?.name || 'Engineer'}:
                 </span>
-                <span className="text-slate-500 truncate">{replyTo.text}</span>
+                <span className="text-slate-600 truncate">{replyTo.text}</span>
               </div>
               <button
                 type="button"
@@ -1674,13 +2354,13 @@ export default function TeamChat() {
             </div>
           )}
 
-          {/* Active Chips Tray (Products, Tasks, Reports, Files) */}
+          {/* Active Chips + Inline Thumbnail Preview Tray */}
           {(selectedProducts.length > 0 ||
             linkedTasks.length > 0 ||
             linkedReports.length > 0 ||
             pendingFiles.length > 0 ||
             uploadingCount > 0) && (
-            <div className="flex flex-wrap items-center gap-1.5 mb-2">
+            <div className="flex flex-wrap items-center gap-2 mb-2.5">
               {selectedProducts.map((p) => (
                 <span
                   key={p.id}
@@ -1731,26 +2411,46 @@ export default function TeamChat() {
                   </button>
                 </span>
               ))}
-              {pendingFiles.map((f) => (
-                <span
-                  key={f.id}
-                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-semibold max-w-[220px]"
-                >
-                  {f.mimeType?.startsWith('image/') ? (
-                    <ImageIcon className="w-3 h-3 text-[#2098D0] shrink-0" />
-                  ) : (
-                    <Paperclip className="w-3 h-3 text-slate-500 shrink-0" />
-                  )}
-                  <span className="truncate">{f.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => setPendingFiles((prev) => prev.filter((x) => x.id !== f.id))}
-                    className="hover:text-rose-600 cursor-pointer shrink-0"
+              {pendingFiles.map((f) => {
+                const isImg = f.mimeType?.startsWith('image/') && (f.previewUrl || f.url);
+                if (isImg) {
+                  return (
+                    <div
+                      key={f.id}
+                      className="relative group/thumb w-14 h-14 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-2xs"
+                    >
+                      <img
+                        src={f.previewUrl || f.url}
+                        alt={f.name}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPendingFiles((prev) => prev.filter((x) => x.id !== f.id))}
+                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-slate-900/80 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <span
+                    key={f.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-semibold max-w-[220px]"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+                    <Paperclip className="w-3 h-3 text-[#2098D0] shrink-0" />
+                    <span className="truncate">{f.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingFiles((prev) => prev.filter((x) => x.id !== f.id))}
+                      className="hover:text-rose-600 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                );
+              })}
               {uploadingCount > 0 && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-[#2098D0] border border-sky-200 text-[11px] font-bold">
                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -1760,7 +2460,7 @@ export default function TeamChat() {
             </div>
           )}
 
-          {/* Quick Toolbar */}
+          {/* Interactive Composer Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {!isDm && (
@@ -1769,9 +2469,9 @@ export default function TeamChat() {
                     type="button"
                     onClick={() => setIsP0Blocker((v) => !v)}
                     className={cn(
-                      'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer',
+                      'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer active:scale-95',
                       isP0Blocker
-                        ? 'bg-rose-600 text-white border-rose-600'
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-rose-50 hover:text-rose-700'
                     )}
                   >
@@ -1794,14 +2494,17 @@ export default function TeamChat() {
                   <div className="relative">
                     <button
                       type="button"
-                      onClick={() => setShowProductMenu((v) => !v)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                      onClick={() => {
+                        setShowProductMenu((v) => !v);
+                        setShowTemplateMenu(false);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer active:scale-95"
                     >
                       <Package className="w-3 h-3 text-[#2098D0]" />
                       + Product
                     </button>
                     {showProductMenu && (
-                      <div className="absolute bottom-full left-0 mb-1.5 w-48 bg-white rounded-xl shadow-lg border border-slate-200 p-1 z-30">
+                      <div className="absolute bottom-full left-0 mb-1.5 w-48 bg-white rounded-xl shadow-xl border border-slate-200 p-1 z-30">
                         {CHAT_PRODUCTS.map((p) => {
                           const selected = selectedProducts.some((x) => x.id === p.id);
                           return (
@@ -1812,7 +2515,15 @@ export default function TeamChat() {
                                 setSelectedProducts((prev) =>
                                   selected
                                     ? prev.filter((x) => x.id !== p.id)
-                                    : [...prev, { kind: 'product', id: p.id, tag: p.tag, name: p.shortName }]
+                                    : [
+                                        ...prev,
+                                        {
+                                          kind: 'product',
+                                          id: p.id,
+                                          tag: p.tag,
+                                          name: p.shortName,
+                                        },
+                                      ]
                                 );
                                 setShowProductMenu(false);
                               }}
@@ -1840,7 +2551,7 @@ export default function TeamChat() {
               <button
                 type="button"
                 onClick={() => triggerToolbarToken('@')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer active:scale-95"
               >
                 <AtSign className="w-3 h-3 text-[#2098D0]" />
                 Mention
@@ -1849,7 +2560,7 @@ export default function TeamChat() {
               <button
                 type="button"
                 onClick={() => triggerToolbarToken('#')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer active:scale-95"
               >
                 <Hash className="w-3 h-3 text-[#2098D0]" />
                 Link Task / Report
@@ -1859,11 +2570,41 @@ export default function TeamChat() {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingCount > 0}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer disabled:opacity-50 active:scale-95"
               >
                 <Paperclip className="w-3 h-3 text-[#2098D0]" />
-                Attach File
+                Attach
               </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTemplateMenu((v) => !v);
+                    setShowProductMenu(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer active:scale-95"
+                  title="Quick engineering message templates"
+                >
+                  <Sparkles className="w-3 h-3 text-amber-500" />
+                  Templates
+                </button>
+                {showTemplateMenu && (
+                  <div className="absolute bottom-full left-0 mb-1.5 w-52 bg-white rounded-xl shadow-xl border border-slate-200 p-1 z-30">
+                    {QUICK_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => applyQuickTemplate(tpl)}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-sky-50 hover:text-[#116b96] cursor-pointer"
+                      >
+                        {tpl.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1878,8 +2619,8 @@ export default function TeamChat() {
               />
             </div>
 
-            <span className="hidden lg:inline text-[10px] text-slate-400 font-medium">
-              Enter to send • Shift+Enter newline • Ctrl+V paste image
+            <span className="hidden xl:inline text-[10px] text-slate-400 font-medium">
+              Enter send • Shift+Enter newline • Ctrl+V paste image
             </span>
           </div>
 
@@ -1900,7 +2641,9 @@ export default function TeamChat() {
                   }
                   if (e.key === 'ArrowUp') {
                     e.preventDefault();
-                    setAcIndex((i) => (i - 1 + autocompleteItems.length) % autocompleteItems.length);
+                    setAcIndex(
+                      (i) => (i - 1 + autocompleteItems.length) % autocompleteItems.length
+                    );
                     return;
                   }
                   if (e.key === 'Enter' || e.key === 'Tab') {
@@ -1925,13 +2668,14 @@ export default function TeamChat() {
                   : 'Message #Lab Feed... type @ to mention, # to tag a product/task/report'
               }
               className={cn(
-                'flex-1 rounded-xl border px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 resize-none focus:outline-none transition-colors',
+                'flex-1 rounded-xl border px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 resize-none focus:outline-none transition-all',
                 isP0Blocker
                   ? 'border-rose-300 bg-rose-50/40 focus:border-rose-500'
                   : 'border-slate-200 bg-slate-50/70 focus:bg-white focus:border-[#2098D0]'
               )}
             />
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={handleSendMessage}
               disabled={
@@ -1944,7 +2688,7 @@ export default function TeamChat() {
                   linkedReports.length === 0)
               }
               className={cn(
-                'h-[54px] px-4 rounded-xl font-bold text-xs text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0',
+                'h-[54px] px-4 rounded-xl font-bold text-xs text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 shadow-xs',
                 isP0Blocker
                   ? 'bg-rose-600 hover:bg-rose-700'
                   : 'bg-[#2098D0] hover:bg-[#1982b4]'
@@ -1956,198 +2700,415 @@ export default function TeamChat() {
                 <Send className="w-4 h-4" />
               )}
               <span className="hidden sm:inline">{isP0Blocker ? 'Send P0' : 'Send'}</span>
-            </button>
+            </motion.button>
           </div>
         </div>
       </div>
 
-      {/* Image Lightbox */}
-      {lightboxImage && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-4"
-          onClick={() => setLightboxImage(null)}
-        >
-          <div
-            className="max-w-4xl w-full flex flex-col items-center gap-3"
-            onClick={(e) => e.stopPropagation()}
+      {/* Interactive Right Context Drawer (Pinned Decisions, Shared Media/Files, Active P0) */}
+      <AnimatePresence>
+        {showContextDrawer && (
+          <motion.aside
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 300, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="hidden lg:flex flex-col border-l border-slate-200/90 bg-white overflow-hidden shrink-0"
           >
-            <div className="w-full flex items-center justify-between text-white">
-              <span className="text-xs font-bold truncate">{lightboxImage.name}</span>
-              <div className="flex items-center gap-2">
-                <a
-                  href={lightboxImage.url}
-                  download={lightboxImage.name}
-                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center gap-1"
+            <div className="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between">
+              <h3 className="text-xs font-extrabold text-slate-900">Channel Hub</h3>
+              <button
+                type="button"
+                onClick={() => setShowContextDrawer(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="px-3 py-2 border-b border-slate-100 grid grid-cols-3 gap-1 bg-slate-50/70">
+              {(
+                [
+                  { id: 'pinned', label: `Pinned (${pinnedMessages.length})` },
+                  { id: 'media', label: `Files (${sharedFiles.length})` },
+                  { id: 'issues', label: `P0 (${p0Messages.length})` },
+                ] as Array<{ id: DrawerTab; label: string }>
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDrawerTab(tab.id)}
+                  className={cn(
+                    'py-1.5 px-1.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer truncate',
+                    drawerTab === tab.id
+                      ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
                 >
-                  <Download className="w-3.5 h-3.5" /> Download
-                </a>
-                {lightboxImage.webViewLink && (
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {drawerTab === 'pinned' && (
+                <>
+                  {pinnedMessages.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-10">
+                      No pinned decisions yet. Hover any message and click 📌 to pin it.
+                    </p>
+                  ) : (
+                    pinnedMessages.map((m) => {
+                      const s = resolveChatUser(users, m.createdBy);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => jumpToMessage(m.id)}
+                          className="w-full text-left p-2.5 rounded-xl bg-amber-50/60 hover:bg-amber-50 border border-amber-200/80 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between text-[10px] font-bold text-amber-900 mb-1">
+                            <span>{s?.name || 'Engineer'}</span>
+                            <span className="font-normal text-amber-700">
+                              {formatChatTime(m.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-700 line-clamp-3">{m.text}</p>
+                        </button>
+                      );
+                    })
+                  )}
+                </>
+              )}
+
+              {drawerTab === 'media' && (
+                <>
+                  {sharedFiles.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-10">
+                      No files shared yet. Drag &amp; drop or paste a screenshot with Ctrl+V.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {sharedFiles.map(({ file, msg, senderName }) => {
+                        const isImg =
+                          file.mimeType?.startsWith('image/') ||
+                          /\.(png|jpe?g|gif|webp)$/i.test(file.name || '');
+                        const src = file.previewUrl || file.url;
+                        return isImg && src ? (
+                          <div
+                            key={`${msg.id}-${file.id}`}
+                            className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxImage({
+                                  url: src,
+                                  name: file.name,
+                                  webViewLink: file.webViewLink,
+                                })
+                              }
+                              className="block w-full cursor-zoom-in"
+                            >
+                              <img
+                                src={src}
+                                alt={file.name}
+                                loading="lazy"
+                                className="w-full h-28 object-cover"
+                              />
+                            </button>
+                            <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 bg-white">
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-bold text-slate-800 truncate">
+                                  {file.name}
+                                </p>
+                                <p className="text-[10px] text-slate-400 truncate">
+                                  by {senderName}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => jumpToMessage(msg.id)}
+                                className="text-[10px] font-bold text-[#2098D0] hover:underline shrink-0 cursor-pointer"
+                              >
+                                Jump
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div
+                            key={`${msg.id}-${file.id}`}
+                            className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2"
+                          >
+                            <a
+                              href={file.webViewLink || file.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-2 min-w-0"
+                            >
+                              <Paperclip className="w-3.5 h-3.5 text-[#2098D0] shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-bold text-slate-800 truncate">
+                                  {file.name}
+                                </p>
+                                <p className="text-[10px] text-slate-400">
+                                  {senderName}
+                                  {file.size ? ` • ${formatFileSize(file.size)}` : ''}
+                                </p>
+                              </div>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => jumpToMessage(msg.id)}
+                              className="text-[10px] font-bold text-[#2098D0] hover:underline shrink-0 cursor-pointer"
+                            >
+                              Jump
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {drawerTab === 'issues' && (
+                <>
+                  {p0Messages.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-10">
+                      Zero P0 blockers reported in this thread.
+                    </p>
+                  ) : (
+                    p0Messages.map((m) => {
+                      const s = resolveChatUser(users, m.createdBy);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => jumpToMessage(m.id)}
+                          className="w-full text-left p-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between text-[10px] font-bold text-rose-800 mb-1">
+                            <span>🔴 {s?.name || 'Engineer'}</span>
+                            <span className="font-normal text-rose-600">
+                              {formatChatTime(m.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-700 line-clamp-3">{m.text}</p>
+                        </button>
+                      );
+                    })
+                  )}
+                </>
+              )}
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {/* Image Lightbox */}
+      <AnimatePresence>
+        {lightboxImage && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-4"
+            onClick={() => setLightboxImage(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.96 }}
+              animate={{ scale: 1 }}
+              exit={{ scale: 0.96 }}
+              className="max-w-4xl w-full flex flex-col items-center gap-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-full flex items-center justify-between text-white">
+                <span className="text-xs font-bold truncate">{lightboxImage.name}</span>
+                <div className="flex items-center gap-2">
                   <a
-                    href={lightboxImage.webViewLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={lightboxImage.url}
+                    download={lightboxImage.name}
                     className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center gap-1"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> Drive
+                    <Download className="w-3.5 h-3.5" /> Download
                   </a>
-                )}
+                  {lightboxImage.webViewLink && (
+                    <a
+                      href={lightboxImage.webViewLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Drive
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setLightboxImage(null)}
+                    className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <img
+                src={lightboxImage.url}
+                alt={lightboxImage.name}
+                className="max-h-[80vh] w-auto rounded-xl shadow-2xl border border-white/10"
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Create Task from Chat Message Modal */}
+      <AnimatePresence>
+        {taskModalMsg && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setTaskModalMsg(null)}
+          >
+            <motion.form
+              initial={{ scale: 0.96, y: 8 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 8 }}
+              onSubmit={handleCreateTaskSubmit}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+            >
+              <div className="px-5 py-3.5 bg-[#070D19] text-white flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-[#38BDF8]" />
+                  <h3 className="text-sm font-extrabold">Convert Message to Task</h3>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setLightboxImage(null)}
-                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                  onClick={() => setTaskModalMsg(null)}
+                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-            </div>
-            <img
-              src={lightboxImage.url}
-              alt={lightboxImage.name}
-              className="max-h-[80vh] w-auto rounded-xl shadow-2xl border border-white/10"
-            />
-          </div>
-        </div>
-      )}
 
-      {/* Create Task from Chat Message Modal */}
-      {taskModalMsg && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setTaskModalMsg(null)}
-        >
-          <form
-            onSubmit={handleCreateTaskSubmit}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
-          >
-            <div className="px-5 py-3.5 bg-[#0B1221] text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Plus className="w-4 h-4 text-[#38BDF8]" />
-                <h3 className="text-sm font-extrabold">Convert Message to Task</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTaskModalMsg(null)}
-                className="p-1 text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-3.5">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Task Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:border-[#2098D0]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              <div className="p-5 space-y-3.5">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Product
-                  </label>
-                  <select
-                    value={newTaskProductId}
-                    onChange={(e) => setNewTaskProductId(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                  >
-                    {activeProductsForTaskModal.map((p: any) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Assignee
-                  </label>
-                  <select
-                    value={newTaskAssignee}
-                    onChange={(e) => setNewTaskAssignee(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                  >
-                    {activeMembers.map((u) => (
-                      <option key={u.uid} value={u.uid}>
-                        {u.name || u.email}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Priority
-                  </label>
-                  <select
-                    value={newTaskPriority}
-                    onChange={(e) =>
-                      setNewTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')
-                    }
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                  >
-                    <option value="High">High</option>
-                    <option value="Medium">Medium</option>
-                    <option value="Low">Low</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Due Date
+                    Task Title
                   </label>
                   <input
-                    type="date"
-                    value={newTaskDueDate}
-                    onChange={(e) => setNewTaskDueDate(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                    type="text"
+                    required
+                    value={newTaskTitle}
+                    onChange={(e) => setNewTaskTitle(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:border-[#2098D0]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Product
+                    </label>
+                    <select
+                      value={newTaskProductId}
+                      onChange={(e) => setNewTaskProductId(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                    >
+                      {activeProductsForTaskModal.map((p: any) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Assignee
+                    </label>
+                    <select
+                      value={newTaskAssignee}
+                      onChange={(e) => setNewTaskAssignee(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                    >
+                      {activeMembers.map((u) => (
+                        <option key={u.uid} value={u.uid}>
+                          {u.name || u.email}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Priority
+                    </label>
+                    <select
+                      value={newTaskPriority}
+                      onChange={(e) =>
+                        setNewTaskPriority(e.target.value as 'High' | 'Medium' | 'Low')
+                      }
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                    >
+                      <option value="High">High</option>
+                      <option value="Medium">Medium</option>
+                      <option value="Low">Low</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Due Date
+                    </label>
+                    <input
+                      type="date"
+                      value={newTaskDueDate}
+                      onChange={(e) => setNewTaskDueDate(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Expected Output / Context
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={newTaskOutput}
+                    onChange={(e) => setNewTaskOutput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs resize-none focus:outline-none focus:border-[#2098D0]"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Expected Output / Context
-                </label>
-                <textarea
-                  rows={3}
-                  value={newTaskOutput}
-                  onChange={(e) => setNewTaskOutput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs resize-none focus:outline-none focus:border-[#2098D0]"
-                />
+              <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTaskModalMsg(null)}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/70 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingTask || !newTaskTitle.trim()}
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-[#2098D0] hover:bg-[#1982b4] disabled:opacity-50 cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  {isCreatingTask && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Create Task
+                </button>
               </div>
-            </div>
-
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setTaskModalMsg(null)}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/70 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isCreatingTask || !newTaskTitle.trim()}
-                className="px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-[#2098D0] hover:bg-[#1982b4] disabled:opacity-50 cursor-pointer inline-flex items-center gap-1.5"
-              >
-                {isCreatingTask && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Create Task
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
