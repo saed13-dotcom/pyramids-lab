@@ -15,8 +15,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeft,
   AtSign,
   Check,
+  CheckCheck,
   CheckSquare,
   Copy,
   Download,
@@ -49,6 +51,7 @@ import { format, isSameDay, isToday, isYesterday } from 'date-fns';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppData } from '../contexts/AppDataContext';
+import { useChatUnread } from '../hooks/useChatUnread';
 import UserAvatar from '../components/ui/UserAvatar';
 import { cn } from '../lib/utils';
 import { formatFileSize } from '../lib/fileIcons';
@@ -170,10 +173,22 @@ export default function TeamChat() {
   const myName = profile?.name || user?.displayName || profile?.email || 'Engineer';
 
   const activeMembers = useMemo(() => filterActiveChatUsers(users), [users]);
-  const dmMembers = useMemo(
-    () => activeMembers.filter((u) => u.uid !== myUid),
-    [activeMembers, myUid]
-  );
+  const { unreadByThread, totalUnread, lastMessageByThread, markThreadRead } = useChatUnread(myUid);
+  const dmMembers = useMemo(() => {
+    return activeMembers
+      .filter((u) => u.uid !== myUid)
+      .sort((a, b) => {
+        const aId = buildDmThreadId(myUid, a.uid);
+        const bId = buildDmThreadId(myUid, b.uid);
+        const aUnread = unreadByThread[aId] || 0;
+        const bUnread = unreadByThread[bId] || 0;
+        if (aUnread !== bUnread) return bUnread - aUnread;
+        const aLast = lastMessageByThread[aId]?.createdAt || '';
+        const bLast = lastMessageByThread[bId]?.createdAt || '';
+        if (aLast !== bLast) return bLast.localeCompare(aLast);
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+  }, [activeMembers, myUid, unreadByThread, lastMessageByThread]);
   const onlineCount = useMemo(
     () => activeMembers.filter((u) => u.uid === myUid || isUserRecentlyOnline(u.lastSeen)).length,
     [activeMembers, myUid]
@@ -183,6 +198,11 @@ export default function TeamChat() {
   const [activeThreadId, setActiveThreadId] = useState<string>(
     () => searchParams.get('thread') || LAB_FEED_THREAD_ID
   );
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>(() =>
+    searchParams.get('thread') || searchParams.get('refId') ? 'chat' : 'chat'
+  );
+  const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const [showMobileTools, setShowMobileTools] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
   const [visibleCount, setVisibleCount] = useState(60);
@@ -1242,13 +1262,36 @@ export default function TeamChat() {
     clearMyTyping();
     setActiveThreadId(threadId);
     setShowMobileRail(false);
+    setMobileView('chat');
+    setActiveActionMsgId(null);
+    setShowMobileTools(false);
     setFeedFilter('all');
     setEditingMsgId(null);
+    markThreadRead(threadId);
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('thread', threadId);
     nextParams.delete('msgId');
     setSearchParams(nextParams, { replace: true });
   };
+
+  // Mark active thread read locally + send ✓✓ Firestore read receipts for incoming messages
+  useEffect(() => {
+    if (!myUid || !activeThreadId || loadingMessages) return;
+    if (mobileView !== 'chat' && typeof window !== 'undefined' && window.innerWidth < 768) return;
+
+    const latestTs = messages.length > 0 ? messages[messages.length - 1].createdAt : undefined;
+    markThreadRead(activeThreadId, latestTs);
+
+    const unreadFromOthers = messages
+      .filter((m) => m.createdBy !== myUid && m.read !== true)
+      .slice(-15);
+
+    if (unreadFromOthers.length > 0) {
+      Promise.allSettled(
+        unreadFromOthers.map((m) => updateDoc(doc(db, 'messages', m.id), { read: true }))
+      );
+    }
+  }, [activeThreadId, messages, loadingMessages, myUid, markThreadRead, mobileView]);
 
   const filteredDmMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -1265,27 +1308,18 @@ export default function TeamChat() {
     return active.length > 0 ? active : CHAT_PRODUCTS.map((p) => ({ id: p.id, name: p.name }));
   }, [products]);
 
-  return (
-    <div className="h-[calc(100vh-7.5rem)] min-h-[560px] flex bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden relative">
-      {/* Mobile Sidebar Backdrop */}
-      <AnimatePresence>
-        {showMobileRail && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] z-30 md:hidden"
-            onClick={() => setShowMobileRail(false)}
-          />
-        )}
-      </AnimatePresence>
+  const labFeedUnread = unreadByThread[LAB_FEED_THREAD_ID] || 0;
+  const labFeedLastMsg = lastMessageByThread[LAB_FEED_THREAD_ID];
+  const otherUnreadCount = Math.max(0, totalUnread - (unreadByThread[activeThreadId] || 0));
 
-      {/* Left Channel + DM Rail */}
+  return (
+    <div className="h-[calc(100dvh-7.1rem)] lg:h-[calc(100vh-7.25rem)] min-h-[480px] flex bg-white rounded-none lg:rounded-2xl border-0 lg:border border-slate-200/90 shadow-none lg:shadow-sm overflow-hidden relative">
+      {/* Left Channel + DM Rail (Full-screen list view on mobile when mobileView === 'list') */}
       <aside
         className={cn(
-          'w-64 lg:w-72 shrink-0 bg-[#070D19] text-slate-200 flex flex-col border-r border-slate-800/90 transition-transform duration-200 z-40',
-          'fixed inset-y-0 left-0 md:static md:translate-x-0',
-          showMobileRail ? 'translate-x-0' : '-translate-x-full'
+          'shrink-0 bg-[#070D19] text-slate-200 flex-col border-r border-slate-800/90 z-30',
+          'w-full md:w-64 lg:w-72',
+          mobileView === 'list' ? 'flex' : 'hidden md:flex'
         )}
       >
         <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center justify-between bg-gradient-to-r from-[#0B1426] to-[#070D19]">
@@ -1301,13 +1335,11 @@ export default function TeamChat() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowMobileRail(false)}
-            className="p-1 text-slate-400 hover:text-white md:hidden cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {totalUnread > 0 && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
+              {totalUnread > 99 ? '99+' : totalUnread} unread
+            </span>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-5">
@@ -1320,16 +1352,16 @@ export default function TeamChat() {
               type="button"
               onClick={() => switchThread(LAB_FEED_THREAD_ID)}
               className={cn(
-                'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all cursor-pointer group',
+                'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition-all cursor-pointer group',
                 activeThreadId === LAB_FEED_THREAD_ID
                   ? 'bg-gradient-to-r from-[#2098D0]/25 to-[#2098D0]/10 text-white border border-[#2098D0]/45 shadow-sm'
                   : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
               )}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
                   className={cn(
-                    'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors',
+                    'w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors',
                     activeThreadId === LAB_FEED_THREAD_ID
                       ? 'bg-[#2098D0] text-white'
                       : 'bg-slate-800 text-[#38BDF8]'
@@ -1337,18 +1369,32 @@ export default function TeamChat() {
                 >
                   <Hash className="w-4 h-4" />
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold truncate">Lab Feed</p>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs font-bold truncate">Lab Feed</p>
+                    {labFeedLastMsg?.createdAt && (
+                      <span className="text-[9px] text-slate-400 shrink-0">
+                        {formatChatTime(labFeedLastMsg.createdAt)}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[10px] text-slate-400 truncate">
-                    All products • P0 • Files
+                    {labFeedLastMsg?.text ? labFeedLastMsg.text.slice(0, 42) : 'All products • P0 • Files'}
                   </p>
                 </div>
               </div>
-              {activeThreadId === LAB_FEED_THREAD_ID && filterCounts.blockers > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-500 text-white">
-                  {filterCounts.blockers} P0
-                </span>
-              )}
+              <div className="flex items-center gap-1 shrink-0">
+                {labFeedUnread > 0 && (
+                  <span className="min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black bg-rose-500 text-white inline-flex items-center justify-center">
+                    {labFeedUnread > 99 ? '99+' : labFeedUnread}
+                  </span>
+                )}
+                {activeThreadId === LAB_FEED_THREAD_ID && filterCounts.blockers > 0 && labFeedUnread === 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-500/90 text-white">
+                    {filterCounts.blockers} P0
+                  </span>
+                )}
+              </div>
             </button>
 
             {/* Quick Product Shortcuts */}
@@ -1361,8 +1407,8 @@ export default function TeamChat() {
                     type="button"
                     onClick={() => {
                       if (activeThreadId !== LAB_FEED_THREAD_ID) switchThread(LAB_FEED_THREAD_ID);
+                      else setMobileView('chat');
                       setFeedFilter(isSelected ? 'all' : (p.id as FeedFilter));
-                      setShowMobileRail(false);
                     }}
                     className={cn(
                       'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold transition-all cursor-pointer border',
@@ -1395,29 +1441,33 @@ export default function TeamChat() {
                 value={memberSearch}
                 onChange={(e) => setMemberSearch(e.target.value)}
                 placeholder="Find engineer..."
-                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2098D0] transition-colors"
+                className="w-full pl-8 pr-2.5 py-2 md:py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs md:text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2098D0] transition-colors"
               />
             </div>
 
-            <div className="space-y-0.5">
+            <div className="space-y-1 md:space-y-0.5">
               {filteredDmMembers.map((member) => {
                 const dmId = buildDmThreadId(myUid, member.uid);
                 const isActive = activeThreadId === dmId;
                 const online = isUserRecentlyOnline(member.lastSeen);
+                const dmUnread = unreadByThread[dmId] || 0;
+                const dmLast = lastMessageByThread[dmId];
                 return (
                   <button
                     key={member.uid}
                     type="button"
                     onClick={() => switchThread(dmId)}
                     className={cn(
-                      'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all cursor-pointer',
+                      'w-full flex items-center gap-2.5 px-2.5 py-2.5 md:py-2 rounded-xl text-left transition-all cursor-pointer',
                       isActive
                         ? 'bg-[#2098D0]/20 text-white border border-[#2098D0]/40'
-                        : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
+                        : dmUnread > 0
+                          ? 'bg-slate-800/60 text-white border border-slate-700/80'
+                          : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
                     )}
                   >
                     <div className="relative shrink-0">
-                      <UserAvatar user={member} sizeClass="w-8 h-8" textClass="text-[11px]" />
+                      <UserAvatar user={member} sizeClass="w-9 h-9 md:w-8 md:h-8" textClass="text-[11px]" />
                       <span
                         className={cn(
                           'w-2.5 h-2.5 rounded-full border-2 border-[#070D19] absolute -bottom-0.5 -right-0.5',
@@ -1426,12 +1476,35 @@ export default function TeamChat() {
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold truncate">{member.name || member.email}</p>
-                      <p className="text-[10px] text-slate-400 capitalize truncate flex items-center gap-1">
-                        <span>{member.role || 'Engineer'}</span>
-                        {online && <span className="text-emerald-400">• online</span>}
+                      <div className="flex items-center justify-between gap-1">
+                        <p className={cn('text-xs truncate', dmUnread > 0 ? 'font-extrabold text-white' : 'font-semibold')}>
+                          {member.name || member.email}
+                        </p>
+                        {dmLast?.createdAt && (
+                          <span className="text-[9px] text-slate-400 shrink-0">
+                            {formatChatTime(dmLast.createdAt)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400 truncate flex items-center gap-1">
+                        {dmLast?.text ? (
+                          <span className="truncate">
+                            {dmLast.createdBy === myUid ? 'You: ' : ''}
+                            {dmLast.text}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="capitalize">{member.role || 'Engineer'}</span>
+                            {online && <span className="text-emerald-400">• online</span>}
+                          </>
+                        )}
                       </p>
                     </div>
+                    {dmUnread > 0 && (
+                      <span className="min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black bg-[#2098D0] text-white inline-flex items-center justify-center shrink-0">
+                        {dmUnread > 99 ? '99+' : dmUnread}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1440,9 +1513,12 @@ export default function TeamChat() {
         </div>
       </aside>
 
-      {/* Center Conversation Workspace */}
+      {/* Center Conversation Workspace (hidden on mobile when viewing chats list) */}
       <div
-        className="flex-1 flex flex-col min-w-0 bg-gradient-to-b from-slate-50/70 to-slate-50/30 relative"
+        className={cn(
+          'flex-1 flex-col min-w-0 bg-gradient-to-b from-slate-50/70 to-slate-50/30 relative',
+          mobileView === 'chat' ? 'flex' : 'hidden md:flex'
+        )}
         onDragOver={(e) => {
           e.preventDefault();
           setIsDraggingOver(true);
@@ -1477,15 +1553,20 @@ export default function TeamChat() {
         </AnimatePresence>
 
         {/* Top Header */}
-        <header className="px-4 py-2.5 bg-white/95 backdrop-blur-md border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="px-3 sm:px-4 py-2 sm:py-2.5 bg-white/95 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => setShowMobileRail(true)}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 md:hidden cursor-pointer"
-              aria-label="Open channels"
+              onClick={() => setMobileView('list')}
+              className="relative inline-flex items-center justify-center p-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 md:hidden cursor-pointer active:scale-95"
+              aria-label="Back to chats list"
             >
-              <Menu className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4" />
+              {otherUnreadCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                  {otherUnreadCount > 9 ? '9+' : otherUnreadCount}
+                </span>
+              )}
             </button>
 
             {isDm ? (
@@ -1772,9 +1853,12 @@ export default function TeamChat() {
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.16 }}
+                      onClick={() =>
+                        setActiveActionMsgId((cur) => (cur === msg.id ? null : msg.id))
+                      }
                       className={cn(
                         'group relative rounded-2xl transition-all border',
-                        isGrouped ? 'px-3.5 py-2 -mt-1.5' : 'p-3.5',
+                        isGrouped ? 'px-3 sm:px-3.5 py-2 -mt-1.5' : 'p-3 sm:p-3.5',
                         isHighlighted && 'ring-2 ring-[#2098D0] bg-sky-50/60 border-sky-300',
                         !isHighlighted &&
                           (p0
@@ -1786,8 +1870,16 @@ export default function TeamChat() {
                                 : 'bg-white border-slate-200/80 hover:border-slate-300/90 shadow-2xs')
                       )}
                     >
-                      {/* Hover Quick Action Bar */}
-                      <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-all absolute -top-3.5 right-3 flex items-center gap-0.5 bg-white border border-slate-200 rounded-xl shadow-lg px-1.5 py-0.5 z-20">
+                      {/* Hover & Mobile-Tap Quick Action Bar */}
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={cn(
+                          'transition-all absolute -top-3.5 right-2 sm:right-3 flex items-center gap-0.5 bg-white border border-slate-200 rounded-xl shadow-lg px-1.5 py-0.5 z-20',
+                          activeActionMsgId === msg.id
+                            ? 'opacity-100 pointer-events-auto'
+                            : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto'
+                        )}
+                      >
                         {QUICK_REACTIONS.slice(0, 4).map((emoji) => (
                           <button
                             key={emoji}
@@ -1917,8 +2009,20 @@ export default function TeamChat() {
                                   {sender.role}
                                 </span>
                               )}
-                              <span className="text-[10px] text-slate-400 font-medium">
+                              <span className="text-[10px] text-slate-400 font-medium inline-flex items-center gap-1">
                                 {formatChatTime(msg.createdAt)}
+                                {isMine && (
+                                  <span
+                                    title={msg.read ? 'Seen' : 'Sent'}
+                                    className={msg.read ? 'text-[#2098D0]' : 'text-slate-400'}
+                                  >
+                                    {msg.read ? (
+                                      <CheckCheck className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Check className="w-3 h-3" />
+                                    )}
+                                  </span>
+                                )}
                               </span>
                               {msg.editedAt && (
                                 <span className="text-[10px] italic text-slate-400">(edited)</span>
@@ -2016,12 +2120,28 @@ export default function TeamChat() {
                           ) : (
                             msg.text && (
                               <p
+                                dir="auto"
                                 className={cn(
-                                  'text-[13px] text-slate-800 whitespace-pre-wrap leading-relaxed break-words',
+                                  'text-[13.5px] sm:text-[13px] text-slate-800 whitespace-pre-wrap leading-relaxed break-words',
                                   isGrouped ? 'mt-0' : 'mt-1.5'
                                 )}
                               >
                                 {renderMessageText(msg.text)}
+                                {isGrouped && isMine && (
+                                  <span
+                                    title={msg.read ? 'Seen' : 'Sent'}
+                                    className={cn(
+                                      'inline-flex align-middle ml-1.5',
+                                      msg.read ? 'text-[#2098D0]' : 'text-slate-400'
+                                    )}
+                                  >
+                                    {msg.read ? (
+                                      <CheckCheck className="w-3 h-3" />
+                                    ) : (
+                                      <Check className="w-2.5 h-2.5" />
+                                    )}
+                                  </span>
+                                )}
                                 {isGrouped && msg.editedAt && (
                                   <span className="ml-1.5 text-[10px] italic text-slate-400">
                                     (edited)
@@ -2460,8 +2580,13 @@ export default function TeamChat() {
             </div>
           )}
 
-          {/* Interactive Composer Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          {/* Interactive Composer Toolbar (collapsible on mobile via + button, always visible on sm+) */}
+          <div
+            className={cn(
+              'flex-wrap items-center justify-between gap-2 mb-2',
+              showMobileTools ? 'flex' : 'hidden sm:flex'
+            )}
+          >
             <div className="flex flex-wrap items-center gap-1.5">
               {!isDm && (
                 <>
@@ -2625,9 +2750,24 @@ export default function TeamChat() {
           </div>
 
           {/* Textarea + Send */}
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setShowMobileTools((v) => !v)}
+              className={cn(
+                'sm:hidden h-[46px] w-[42px] rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95',
+                showMobileTools
+                  ? 'bg-[#070D19] text-white border-[#070D19]'
+                  : 'bg-slate-50 text-slate-600 border-slate-200'
+              )}
+              aria-label="Toggle chat tools"
+              title="Tools: P0, Product, @Mention, Attach"
+            >
+              {showMobileTools ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            </button>
             <textarea
               ref={textareaRef}
+              dir="auto"
               rows={2}
               value={draftText}
               onChange={handleDraftChange}
@@ -2664,18 +2804,18 @@ export default function TeamChat() {
               }}
               placeholder={
                 isDm
-                  ? `Message ${dmPeer?.name || 'teammate'}... (Ctrl+V to paste screenshots)`
-                  : 'Message #Lab Feed... type @ to mention, # to tag a product/task/report'
+                  ? `Message ${dmPeer?.name || 'teammate'}...`
+                  : 'Message #Lab Feed... @ mention, # tag'
               }
               className={cn(
-                'flex-1 rounded-xl border px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 resize-none focus:outline-none transition-all',
+                'flex-1 rounded-xl border px-3 py-2 sm:px-3.5 sm:py-2.5 text-sm text-slate-800 placeholder-slate-400 resize-none focus:outline-none transition-all',
                 isP0Blocker
                   ? 'border-rose-300 bg-rose-50/40 focus:border-rose-500'
                   : 'border-slate-200 bg-slate-50/70 focus:bg-white focus:border-[#2098D0]'
               )}
             />
             <motion.button
-              whileTap={{ scale: 0.96 }}
+              whileTap={{ scale: 0.95 }}
               type="button"
               onClick={handleSendMessage}
               disabled={
@@ -2688,7 +2828,7 @@ export default function TeamChat() {
                   linkedReports.length === 0)
               }
               className={cn(
-                'h-[54px] px-4 rounded-xl font-bold text-xs text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 shadow-xs',
+                'h-[46px] sm:h-[54px] px-3.5 sm:px-4 rounded-xl font-bold text-xs text-white flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 shadow-xs',
                 isP0Blocker
                   ? 'bg-rose-600 hover:bg-rose-700'
                   : 'bg-[#2098D0] hover:bg-[#1982b4]'
@@ -2705,16 +2845,24 @@ export default function TeamChat() {
         </div>
       </div>
 
-      {/* Interactive Right Context Drawer (Pinned Decisions, Shared Media/Files, Active P0) */}
+      {/* Interactive Right Context Drawer (Desktop side panel + Mobile slide-over sheet) */}
       <AnimatePresence>
         {showContextDrawer && (
-          <motion.aside
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: 300, opacity: 1 }}
-            exit={{ width: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="hidden lg:flex flex-col border-l border-slate-200/90 bg-white overflow-hidden shrink-0"
-          >
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowContextDrawer(false)}
+              className="fixed inset-0 bg-slate-950/45 backdrop-blur-[1px] z-30 lg:hidden"
+            />
+            <motion.aside
+              initial={{ x: 40, opacity: 0 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: 40, opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-y-0 right-0 w-[85vw] max-w-[320px] lg:static lg:w-[300px] z-40 flex flex-col border-l border-slate-200/90 bg-white overflow-hidden shrink-0 shadow-2xl lg:shadow-none"
+            >
             <div className="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between">
               <h3 className="text-xs font-extrabold text-slate-900">Channel Hub</h3>
               <button
@@ -2903,6 +3051,7 @@ export default function TeamChat() {
               )}
             </div>
           </motion.aside>
+          </>
         )}
       </AnimatePresence>
 

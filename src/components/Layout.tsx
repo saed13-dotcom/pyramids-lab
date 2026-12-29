@@ -12,6 +12,7 @@ import { playNotificationSound, playTaskSound } from '../lib/sound';
 import toast from 'react-hot-toast';
 import { connectGoogleWorkspace } from '../lib/googleAuth';
 import { useDriveStatus } from '../hooks/useDriveStatus';
+import { useChatUnread } from '../hooks/useChatUnread';
 import { isPrimaryAdmin } from '../constants/auth';
 import ErrorBoundary from './ErrorBoundary';
 import { recordCollectionState } from '../lib/firestoreDiagnostics';
@@ -60,9 +61,11 @@ export default function Layout() {
   const { tasks: appTasks, dailyReports: appDailyReports, connectionStatus, retryConnection } = useAppData();
   const rawUid = profile?.uid || user?.uid;
   const activeUid = typeof rawUid === 'string' && rawUid.trim().length > 0 ? rawUid.trim() : null;
+  const { totalUnread: chatUnreadCount } = useChatUnread(activeUid);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [pushStatus, setPushStatus] = useState<'loading' | 'unsupported' | 'prompt' | 'subscribed' | 'denied'>('loading');
   const location = useLocation();
+  const isChatRoute = location.pathname === '/chat';
   const navigate = useNavigate();
 
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -353,7 +356,7 @@ export default function Layout() {
       { name: 'Products & Production', path: '/products', icon: Package },
       { name: 'Tasks', path: '/tasks', icon: CheckSquare, badge: taskCount > 0 ? taskCount : undefined },
       { name: 'Daily Reports', path: '/reports', icon: FileText },
-      { name: 'Team Chat', path: '/chat', icon: MessageSquare },
+      { name: 'Team Chat', path: '/chat', icon: MessageSquare, badge: chatUnreadCount > 0 ? chatUnreadCount : undefined },
     ];
 
     const operationsAndTeam = [
@@ -534,6 +537,7 @@ export default function Layout() {
     if (path === '/products') return { title: 'Products, Production & QC', subtitle: 'Product catalog, PCB fabrication pipeline, BOM readiness, and DVT QC gates' };
     if (path === '/inventory') return { title: 'Lab Stock — Inventory & BOM', subtitle: 'Drawer locations, supplier bills, and board assembly pick lists' };
     if (path === '/files') return { title: 'Files & Documentation', subtitle: 'Workspace uploads and Admin Google Drive Hub' };
+    if (path === '/chat') return { title: 'SPX Team Chat', subtitle: 'Lab Feed, Direct Messages, @Mentions & P0 Blockers' };
     if (path === '/assistant') {
       return isAdmin
         ? { title: 'AI Copilot & Performance', subtitle: 'Diagnostics, report auditing, and team analytics' }
@@ -704,8 +708,23 @@ export default function Layout() {
         )}
 
         {/* Scrollable Page Content */}
-        <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto relative pb-24 lg:pb-8 focus:outline-none">
-          <div className="p-3.5 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-4 sm:space-y-6">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={cn(
+            'flex-1 relative focus:outline-none',
+            isChatRoute
+              ? 'overflow-hidden pb-14 lg:pb-0'
+              : 'overflow-y-auto pb-24 lg:pb-8'
+          )}
+        >
+          <div
+            className={cn(
+              isChatRoute
+                ? 'h-full p-0 lg:p-5 max-w-7xl mx-auto'
+                : 'p-3.5 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-4 sm:space-y-6'
+            )}
+          >
             {(connectionStatus === 'quota_exceeded' || connectionStatus === 'offline' || connectionStatus === 'permission_denied' || connectionStatus === 'error') && (
               <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
                 <div className="flex items-center gap-2 min-w-0">
@@ -740,8 +759,8 @@ export default function Layout() {
       <nav aria-label="Mobile quick navigation" className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-40 px-1 py-1 flex items-center justify-around shadow-lg min-h-[56px]">
         {[
           { name: 'Home', path: '/', icon: LayoutDashboard },
-          { name: 'Products', path: '/products', icon: Package },
           { name: 'Tasks', path: '/tasks', icon: CheckSquare, badge: taskCount > 0 ? taskCount : undefined },
+          { name: 'Chat', path: '/chat', icon: MessageSquare, badge: chatUnreadCount > 0 ? chatUnreadCount : undefined },
           { name: 'Reports', path: '/reports', icon: FileText },
         ].map((item) => (
           <NavLink
