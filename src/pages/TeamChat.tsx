@@ -31,6 +31,7 @@ import {
   Loader2,
   Menu,
   MessageSquare,
+  Mic,
   Package,
   Paperclip,
   Pin,
@@ -38,6 +39,7 @@ import {
   Reply,
   Search,
   Send,
+  Smile,
   SmilePlus,
   Sparkles,
   Trash2,
@@ -53,9 +55,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAppData } from '../contexts/AppDataContext';
 import { useChatUnread } from '../hooks/useChatUnread';
 import UserAvatar from '../components/ui/UserAvatar';
+import VoiceMessagePlayer from '../components/chat/VoiceMessagePlayer';
 import { cn } from '../lib/utils';
 import { formatFileSize } from '../lib/fileIcons';
-import { playNotificationSound } from '../lib/sound';
+import {
+  playMessageReceivedSound,
+  playMessageSentSound,
+  playReactionSound,
+} from '../lib/sound';
 import {
   CHAT_PRODUCTS,
   LAB_FEED_THREAD_ID,
@@ -98,7 +105,20 @@ type AutocompleteItem =
   | { type: 'task'; id: string; label: string; subtitle: string; task: any }
   | { type: 'report'; id: string; label: string; subtitle: string; report: any };
 
-const EXTENDED_REACTIONS = ['✅', '👀', '👍', '🔥', '🙏', '🚀', '⚡', '🐛', '💡', '❤️'] as const;
+const EMOJI_GROUPS = [
+  {
+    label: 'Lab & Status',
+    emojis: ['✅', '👀', '👍', '🔥', '🚀', '⚡', '🐛', '💡', '🎯', '🛠️'],
+  },
+  {
+    label: 'Emotions',
+    emojis: ['😄', '❤️', '🙏', '👏', '😂', '😍', '🤯', '😮', '🤔', '😅'],
+  },
+  {
+    label: 'Signals',
+    emojis: ['🚨', '⚠️', '📌', '🎉', '💯', '👌', '🤝', '💪', '⏱️', '🏆'],
+  },
+] as const;
 
 const QUICK_TEMPLATES = [
   {
@@ -244,6 +264,18 @@ export default function TeamChat() {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [showProductMenu, setShowProductMenu] = useState(false);
   const [showTemplateMenu, setShowTemplateMenu] = useState(false);
+  const [showComposerEmoji, setShowComposerEmoji] = useState(false);
+
+  // Voice Note recording state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [isUploadingVoice, setIsUploadingVoice] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingStartMsRef = useRef<number>(0);
+  const cancelRecordingFlagRef = useRef<boolean>(false);
 
   // Autocomplete (@ / #) state
   const [acMode, setAcMode] = useState<'@' | '#' | null>(null);
@@ -470,7 +502,7 @@ export default function TeamChat() {
           const added = snap.docChanges().filter((c) => c.type === 'added');
           const incomingOthers = added.filter((c) => c.doc.data().createdBy !== myUid);
           if (incomingOthers.length > 0) {
-            if (soundEnabled) playNotificationSound();
+            if (soundEnabled) playMessageReceivedSound();
             if (!isNearBottomRef.current) {
               setUnseenNewCount((n) => n + incomingOthers.length);
             }
@@ -1003,6 +1035,7 @@ export default function TeamChat() {
       setIsSending(true);
       clearMyTyping();
       const docRef = await addDoc(collection(db, 'messages'), payload);
+      if (soundEnabled) playMessageSentSound();
 
       setDraftText('');
       setIsP0Blocker(false);
@@ -1098,17 +1131,189 @@ export default function TeamChat() {
     const current = { ...(msg.reactions || {}) };
     const existingList = Array.isArray(current[emoji]) ? [...current[emoji]] : [];
     const idx = existingList.indexOf(myUid);
+    const adding = idx < 0;
     if (idx >= 0) existingList.splice(idx, 1);
     else existingList.push(myUid);
 
     if (existingList.length === 0) delete current[emoji];
     else current[emoji] = existingList;
 
+    if (adding && soundEnabled) playReactionSound();
+
     try {
       await updateDoc(doc(db, 'messages', msg.id), { reactions: current });
     } catch (err) {
       console.error('Reaction update failed:', err);
       toast.error('Could not update reaction');
+    }
+  };
+
+  const insertComposerEmoji = (emoji: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setDraftText((prev) => `${prev}${emoji}`);
+      setShowComposerEmoji(false);
+      return;
+    }
+    const start = el.selectionStart ?? draftText.length;
+    const end = el.selectionEnd ?? draftText.length;
+    const next = `${draftText.slice(0, start)}${emoji}${draftText.slice(end)}`;
+    setDraftText(next);
+    setShowComposerEmoji(false);
+    setTimeout(() => {
+      el.focus();
+      el.selectionStart = el.selectionEnd = start + emoji.length;
+    }, 0);
+  };
+
+  const cleanupVoiceStream = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => cleanupVoiceStream();
+  }, []);
+
+  const startVoiceRecording = async () => {
+    if (isRecording || isUploadingVoice) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast.error('Voice recording is not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : '';
+
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      cancelRecordingFlagRef.current = false;
+      recordingStartMsRef.current = Date.now();
+      setRecordingSec(0);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const wasCancelled = cancelRecordingFlagRef.current;
+        const elapsedSec = Math.max(1, Math.round((Date.now() - recordingStartMsRef.current) / 1000));
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const chunks = [...audioChunksRef.current];
+        cleanupVoiceStream();
+        setIsRecording(false);
+        setRecordingSec(0);
+
+        if (wasCancelled || chunks.length === 0 || !myUid) return;
+
+        const blob = new Blob(chunks, { type: mimeType });
+        const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
+        const filename = `voice-note-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
+
+        try {
+          setIsUploadingVoice(true);
+          const uploaded = await uploadChatAttachmentToDrive(blob, filename);
+          const voiceAtt: ChatFileAttachment = {
+            ...uploaded,
+            mimeType: mimeType.split(';')[0] || 'audio/webm',
+            durationSec: elapsedSec,
+          };
+
+          const m = Math.floor(elapsedSec / 60);
+          const s = elapsedSec % 60;
+          const durLabel = `${m}:${String(s).padStart(2, '0')}`;
+
+          const payload: Record<string, any> = {
+            text: `🎙️ Voice note (${durLabel})`,
+            createdBy: myUid,
+            createdAt: new Date().toISOString(),
+            threadId: activeThreadId,
+            attachments: [
+              ...selectedProducts,
+              voiceAtt,
+            ].slice(0, 10),
+            pinned: false,
+            reactions: {},
+            mentions: [],
+            read: false,
+          };
+          if (replyTo?.id) payload.parentId = replyTo.id;
+
+          const docRef = await addDoc(collection(db, 'messages'), payload);
+          if (soundEnabled) playMessageSentSound();
+          setReplyTo(null);
+          setSelectedProducts([]);
+
+          if (isDm && dmPeerId && dmPeerId !== myUid) {
+            dispatchMentionNotifications({
+              recipientUids: [dmPeerId],
+              users,
+              senderUid: myUid,
+              senderName: myName,
+              title: `🎙️ Voice note from ${myName}`,
+              message: `Voice note (${durLabel})`,
+              url: `/chat?thread=${encodeURIComponent(activeThreadId)}&msgId=${encodeURIComponent(docRef.id)}`,
+              type: 'chat_dm',
+            });
+          }
+        } catch (err: any) {
+          console.error('Voice note upload failed:', err);
+          toast.error(err?.message || 'Failed to send voice note');
+        } finally {
+          setIsUploadingVoice(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecording(true);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSec(Math.round((Date.now() - recordingStartMsRef.current) / 1000));
+      }, 500);
+    } catch (err: any) {
+      cleanupVoiceStream();
+      toast.error(
+        err?.name === 'NotAllowedError'
+          ? 'Microphone permission denied. Please allow mic access.'
+          : 'Could not start microphone recording.'
+      );
+    }
+  };
+
+  const cancelVoiceRecording = () => {
+    cancelRecordingFlagRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupVoiceStream();
+      setIsRecording(false);
+      setRecordingSec(0);
+    }
+  };
+
+  const stopAndSendVoiceRecording = () => {
+    cancelRecordingFlagRef.current = false;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
     }
   };
 
@@ -1903,18 +2108,31 @@ export default function TeamChat() {
                             <SmilePlus className="w-3.5 h-3.5" />
                           </button>
                           {emojiPickerMsgId === msg.id && (
-                            <div className="absolute right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 grid grid-cols-5 gap-1 z-30 w-44">
-                              {EXTENDED_REACTIONS.map((emoji) => (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  onClick={() => handleToggleReaction(msg, emoji)}
-                                  className="p-1 hover:bg-slate-100 hover:scale-125 rounded-lg text-sm transition-transform cursor-pointer"
-                                >
-                                  {emoji}
-                                </button>
+                            <motion.div
+                              initial={{ opacity: 0, scale: 0.92, y: -4 }}
+                              animate={{ opacity: 1, scale: 1, y: 0 }}
+                              className="absolute right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl p-2.5 z-30 w-64 space-y-2"
+                            >
+                              {EMOJI_GROUPS.map((grp) => (
+                                <div key={grp.label}>
+                                  <p className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 px-1 mb-1">
+                                    {grp.label}
+                                  </p>
+                                  <div className="grid grid-cols-5 gap-1">
+                                    {grp.emojis.map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={() => handleToggleReaction(msg, emoji)}
+                                        className="p-1.5 hover:bg-sky-50 hover:scale-125 active:scale-95 rounded-lg text-base transition-transform cursor-pointer flex items-center justify-center"
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
                               ))}
-                            </div>
+                            </motion.div>
                           )}
                         </div>
                         <div className="w-px h-3.5 bg-slate-200 mx-0.5" />
@@ -2237,6 +2455,21 @@ export default function TeamChat() {
                           {fileAtts.length > 0 && (
                             <div className="mt-2.5 flex flex-wrap gap-2.5">
                               {fileAtts.map((f) => {
+                                const isAudio =
+                                  f.mimeType?.startsWith('audio/') ||
+                                  /\.(webm|m4a|mp3|ogg|wav)$/i.test(f.name || '');
+                                if (isAudio && (f.url || f.webViewLink)) {
+                                  return (
+                                    <VoiceMessagePlayer
+                                      key={f.id}
+                                      src={f.url || f.webViewLink || ''}
+                                      name={f.name}
+                                      durationSec={f.durationSec}
+                                      isMine={isMine}
+                                    />
+                                  );
+                                }
+
                                 const isImage =
                                   f.mimeType?.startsWith('image/') ||
                                   /\.(png|jpe?g|gif|webp)$/i.test(f.name || '');
@@ -2308,7 +2541,10 @@ export default function TeamChat() {
 
                           {/* Interactive Reactions Row */}
                           {reactionEntries.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex flex-wrap items-center gap-1.5 mt-2"
+                            >
                               {reactionEntries.map(([emoji, uids]) => {
                                 const reacted = uids.includes(myUid);
                                 const reactorNames = uids
@@ -2317,22 +2553,36 @@ export default function TeamChat() {
                                 return (
                                   <motion.button
                                     key={emoji}
-                                    whileTap={{ scale: 0.9 }}
+                                    initial={{ scale: 0.75, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    whileHover={{ scale: 1.08 }}
+                                    whileTap={{ scale: 0.88 }}
+                                    transition={{ type: 'spring', stiffness: 500, damping: 24 }}
                                     type="button"
                                     title={reactorNames}
                                     onClick={() => handleToggleReaction(msg, emoji)}
                                     className={cn(
-                                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border transition-colors cursor-pointer',
+                                      'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border transition-colors cursor-pointer',
                                       reacted
                                         ? 'bg-sky-50 text-[#116b96] border-sky-300 shadow-2xs'
                                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                                     )}
                                   >
-                                    <span>{emoji}</span>
-                                    <span className="tabular-nums">{uids.length}</span>
+                                    <span className="text-sm leading-none">{emoji}</span>
+                                    <span className="tabular-nums text-[11px]">{uids.length}</span>
                                   </motion.button>
                                 );
                               })}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEmojiPickerMsgId((cur) => (cur === msg.id ? null : msg.id))
+                                }
+                                className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-50 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-slate-400 hover:text-[#2098D0] transition-colors cursor-pointer"
+                                title="Add reaction"
+                              >
+                                <SmilePlus className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           )}
                         </div>
@@ -2705,8 +2955,48 @@ export default function TeamChat() {
                 <button
                   type="button"
                   onClick={() => {
+                    setShowComposerEmoji((v) => !v);
+                    setShowProductMenu(false);
+                    setShowTemplateMenu(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer active:scale-95"
+                  title="Insert emoji"
+                >
+                  <Smile className="w-3 h-3 text-amber-500" />
+                  Emoji
+                </button>
+                {showComposerEmoji && (
+                  <div className="absolute bottom-full left-0 mb-1.5 w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 p-2.5 z-30 space-y-2">
+                    {EMOJI_GROUPS.map((grp) => (
+                      <div key={grp.label}>
+                        <p className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 px-1 mb-1">
+                          {grp.label}
+                        </p>
+                        <div className="grid grid-cols-5 gap-1">
+                          {grp.emojis.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => insertComposerEmoji(emoji)}
+                              className="p-1.5 hover:bg-sky-50 hover:scale-125 rounded-lg text-base transition-transform cursor-pointer flex items-center justify-center"
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
                     setShowTemplateMenu((v) => !v);
                     setShowProductMenu(false);
+                    setShowComposerEmoji(false);
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer active:scale-95"
                   title="Quick engineering message templates"
@@ -2749,7 +3039,53 @@ export default function TeamChat() {
             </span>
           </div>
 
-          {/* Textarea + Send */}
+          {/* Voice Recording Active Strip OR Textarea + Mic + Send */}
+          {isRecording ? (
+            <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-300 shadow-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping shrink-0" />
+                <span className="text-xs font-extrabold text-rose-700 tabular-nums shrink-0">
+                  {Math.floor(recordingSec / 60)}:{String(recordingSec % 60).padStart(2, '0')}
+                </span>
+                <div className="flex items-center gap-1 h-5">
+                  {[40, 80, 55, 100, 65, 90, 45, 75].map((h, i) => (
+                    <span
+                      key={i}
+                      style={{ height: `${h}%`, animationDelay: `${i * 90}ms` }}
+                      className="w-1 rounded-full bg-rose-500 animate-pulse"
+                    />
+                  ))}
+                </div>
+                <span className="hidden sm:inline text-[11px] font-semibold text-rose-600 truncate">
+                  Recording voice note...
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={cancelVoiceRecording}
+                  className="p-2 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-100 cursor-pointer active:scale-95"
+                  title="Cancel recording"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  type="button"
+                  onClick={stopAndSendVoiceRecording}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send Voice</span>
+                </motion.button>
+              </div>
+            </div>
+          ) : isUploadingVoice ? (
+            <div className="flex items-center justify-center gap-2 py-3 rounded-xl bg-sky-50 border border-sky-200 text-xs font-bold text-[#116b96]">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Uploading voice note to Google Drive...</span>
+            </div>
+          ) : (
           <div className="flex items-end gap-1.5 sm:gap-2">
             <button
               type="button"
@@ -2815,6 +3151,17 @@ export default function TeamChat() {
               )}
             />
             <motion.button
+              whileTap={{ scale: 0.92 }}
+              type="button"
+              onClick={startVoiceRecording}
+              disabled={isSending || uploadingCount > 0}
+              className="h-[46px] sm:h-[54px] w-[44px] sm:w-[48px] rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border border-slate-200 hover:border-rose-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40"
+              title="Record Voice Note"
+              aria-label="Record Voice Note"
+            >
+              <Mic className="w-4 h-4" />
+            </motion.button>
+            <motion.button
               whileTap={{ scale: 0.95 }}
               type="button"
               onClick={handleSendMessage}
@@ -2842,6 +3189,7 @@ export default function TeamChat() {
               <span className="hidden sm:inline">{isP0Blocker ? 'Send P0' : 'Send'}</span>
             </motion.button>
           </div>
+          )}
         </div>
       </div>
 

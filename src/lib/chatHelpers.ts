@@ -61,6 +61,7 @@ export interface ChatFileAttachment {
   previewUrl?: string;
   webViewLink?: string;
   source?: string;
+  durationSec?: number;
 }
 
 export interface ChatProductAttachment {
