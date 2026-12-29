@@ -7,6 +7,7 @@ import { doc, updateDoc, collection, query, where, onSnapshot, limit } from 'fir
 import { LayoutDashboard, Package, CheckSquare, FileText, LogOut, User, Users, Folder, Sparkles, Menu, X, MessageSquare, Database, Presentation, Bell, BellOff, Smartphone, Download, WifiOff, Activity, FlaskConical, Send, Calendar, AlertTriangle, RefreshCw } from 'lucide-react';
 import Logo from './Logo';
 import NotificationCenter from './NotificationCenter';
+import UserAvatar from './ui/UserAvatar';
 import { cn } from '../lib/utils';
 import { playNotificationSound, playTaskSound } from '../lib/sound';
 import toast from 'react-hot-toast';
@@ -433,9 +434,17 @@ export default function Layout() {
         <div className="p-3 mt-auto border-t border-slate-800/80 bg-[#080E1A]">
           <div className="bg-slate-900/90 rounded-xl p-3 border border-slate-800 space-y-2.5">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#2098D0]/20 border border-[#2098D0]/40 text-[#38BDF8] flex items-center justify-center font-bold text-xs shrink-0">
-                {profile?.name ? profile.name.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
-              </div>
+              <UserAvatar
+                user={{
+                  name: profile?.name,
+                  email: profile?.email,
+                  photoURL: (profile as any)?.photoURL || user?.photoURL,
+                }}
+                sizeClass="w-8 h-8"
+                shapeClass="rounded-lg"
+                textClass="text-xs"
+                className="border-[#2098D0]/40"
+              />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold text-white truncate">
                   {profile?.name || 'Team Member'}

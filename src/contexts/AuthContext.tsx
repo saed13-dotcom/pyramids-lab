@@ -273,6 +273,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ? 'admin'
               : ((rawData.role || matchedFields.role || 'hardware') as Role);
 
+            const googlePhoto = currentUser.photoURL || rawData.photoURL || rawData.photoUrl || undefined;
+            const needsPhotoSync = Boolean(currentUser.photoURL && rawData.photoURL !== currentUser.photoURL);
+
             const data: UserProfile = {
               ...matchedFields,
               ...rawData,
@@ -280,6 +283,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               name: rawNameValid ? rawData.name.trim() : (matchedFields.name || fallbackName),
               email: rawEmailValid ? rawData.email.trim() : (currentUser.email || ''),
               role: resolvedRole,
+              ...(googlePhoto ? { photoURL: googlePhoto } : {}),
             };
 
             // Check if user is banned or blocked
@@ -292,12 +296,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               return;
             }
 
-            // Backfill missing identity fields safely without touching restricted fields for non-admins
-            if (needsIdentityRepair || (isInitialAdmin && rawData.role !== 'admin')) {
+            // Backfill missing identity fields & Gmail photoURL safely without touching restricted fields for non-admins
+            if (needsIdentityRepair || needsPhotoSync || (isInitialAdmin && rawData.role !== 'admin')) {
               const repairPayload: Record<string, any> = stripUndefined({
                 uid: currentUser.uid,
                 name: data.name,
                 email: data.email,
+                photoURL: currentUser.photoURL || undefined,
                 legacyUid: data.legacyUid,
                 specialization: !rawData.specialization ? matchedFields.specialization : undefined,
                 timezone: !rawData.timezone ? matchedFields.timezone : undefined,
@@ -378,6 +383,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               name: inheritedFields.name || fallbackName,
               role: isInitialAdmin ? 'admin' : ((inheritedFields.role as Role) || 'hardware'),
               email: currentUser.email || '',
+              photoURL: currentUser.photoURL || undefined,
               isBlocked: false,
               lastSeen: nowIso,
               createdAt: nowIso,

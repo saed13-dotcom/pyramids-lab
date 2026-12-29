@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { getInitials, getStableColor } from '../../utils/avatarHelpers';
 
 export interface UserAvatarProps {
@@ -25,16 +25,24 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   className = '',
   alt,
 }) => {
-  const photo = user?.photoURL || user?.photoUrl;
+  const photo = user?.photoURL || user?.photoUrl || '';
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [photo]);
+
   const displayName = user?.name || user?.displayName || user?.email || '?';
   const seed = user?.name || user?.email || displayName;
 
-  if (photo) {
+  if (photo && !imgFailed) {
     return (
       <img
         src={photo}
         alt={alt || displayName}
         referrerPolicy="no-referrer"
+        loading="lazy"
+        onError={() => setImgFailed(true)}
         className={`${sizeClass} ${shapeClass} object-cover border border-slate-200/80 shadow-xs shrink-0 ${className}`}
       />
     );
