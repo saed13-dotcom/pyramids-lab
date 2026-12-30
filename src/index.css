@@ -13,9 +13,20 @@
 }
 
 @layer base {
+  html, body {
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   body {
     @apply bg-[#F8FAFC] text-slate-800 antialiased selection:bg-accent/15 selection:text-accent font-sans;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  @media (max-width: 768px) {
+    input, textarea, select {
+      font-size: 16px;
+    }
   }
   
   h1, h2, h3, h4, h5, h6 {
@@ -26,6 +37,14 @@
     outline: 2px solid #2563EB;
     outline-offset: 2px;
   }
+}
+
+.pb-safe {
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
 }
 
 @media (prefers-reduced-motion: reduce) {

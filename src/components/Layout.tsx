@@ -16,6 +16,7 @@ import { useDriveStatus } from '../hooks/useDriveStatus';
 import { useChatUnread } from '../hooks/useChatUnread';
 import { isPrimaryAdmin } from '../constants/auth';
 import ErrorBoundary from './ErrorBoundary';
+import MobileInstallBanner from './MobileInstallBanner';
 import { recordCollectionState } from '../lib/firestoreDiagnostics';
 
 const TelegramBotModal = lazy(() => import('./TelegramBotModal'));
@@ -320,7 +321,7 @@ export default function Layout() {
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('New Task Assigned', {
             body: `${(task.title || '').substring(0, 50)}...`,
-            icon: '/vite.svg',
+            icon: '/icons/icon-192.png',
           });
         }
       }
@@ -763,9 +764,14 @@ export default function Layout() {
         </main>
       </div>
 
+      {/* Mobile Install Banner (Android 1-tap + iOS Safari guide) */}
+      {!isDesktop && (
+        <MobileInstallBanner deferredPrompt={deferredPrompt} onInstall={handleInstallApp} />
+      )}
+
       {/* Mobile Sticky Bottom Tab Bar */}
       {!isDesktop && (
-      <nav aria-label="Mobile quick navigation" className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-40 px-1 py-1 flex items-center justify-around shadow-lg min-h-[56px]">
+      <nav aria-label="Mobile quick navigation" className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 z-40 px-1 pt-1 pb-safe flex items-center justify-around shadow-lg min-h-[56px]">
         {[
           { name: 'Home', path: '/', icon: LayoutDashboard },
           { name: 'Tasks', path: '/tasks', icon: CheckSquare, badge: taskCount > 0 ? taskCount : undefined },
