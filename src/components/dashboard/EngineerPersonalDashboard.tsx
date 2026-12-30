@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import {
   Award,
   Calendar,
@@ -15,15 +16,63 @@ import {
   Trophy,
   Flame,
   Hash,
+  Target,
+  ShieldCheck,
+  TrendingUp,
+  Radio,
+  Send,
 } from 'lucide-react';
-import { format, formatDistanceToNow } from 'date-fns';
+import { formatDistanceToNow } from 'date-fns';
+import toast from 'react-hot-toast';
+import { db } from '../../firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAppData } from '../../contexts/AppDataContext';
 import { useChatUnread } from '../../hooks/useChatUnread';
 import { matchesUserRecord } from '../../utils/userHelpers';
-import { isDmThreadId, LAB_FEED_THREAD_ID } from '../../lib/chatHelpers';
+import { isDmThreadId } from '../../lib/chatHelpers';
 import { PRIMARY_ADMIN_EMAIL } from '../../constants/auth';
+import {
+  DVT_TEST_CATALOG,
+  type DvtTestResultEntry,
+} from '../../constants/dvtTestCatalog';
 import UserAvatar from '../ui/UserAvatar';
+
+const DVT_DOC_COLLECTION = 'gtm_budgets';
+const DVT_GATES_DOC_ID = 'spx_dvt_test_gates_v1';
+
+type WorkModeKey = 'In Lab' | 'Remote' | 'Deep Focus' | 'Testing';
+
+const WORK_MODE_OPTIONS: Array<{
+  key: WorkModeKey;
+  label: string;
+  availability: 'Available' | 'Focus Mode';
+  activeClass: string;
+}> = [
+  {
+    key: 'In Lab',
+    label: 'In Lab',
+    availability: 'Available',
+    activeClass: 'bg-emerald-600 text-white border-emerald-600',
+  },
+  {
+    key: 'Remote',
+    label: 'Remote',
+    availability: 'Available',
+    activeClass: 'bg-[#2098D0] text-white border-[#2098D0]',
+  },
+  {
+    key: 'Deep Focus',
+    label: 'Deep Focus',
+    availability: 'Focus Mode',
+    activeClass: 'bg-indigo-600 text-white border-indigo-600',
+  },
+  {
+    key: 'Testing',
+    label: 'Lab Testing',
+    availability: 'Focus Mode',
+    activeClass: 'bg-amber-600 text-white border-amber-600',
+  },
+];
 
 function getCairoTodayKey(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
@@ -40,7 +89,7 @@ function getCurrentMonthWorkdays(todayKey: string): {
 } {
   const [yStr, mStr, dStr] = todayKey.split('-');
   const year = Number(yStr);
-  const month = Number(mStr); // 1..12
+  const month = Number(mStr);
   const todayDay = Number(dStr);
   const daysInMonth = new Date(year, month, 0).getDate();
   const monthPrefix = `${yStr}-${mStr}`;
@@ -54,7 +103,7 @@ function getCurrentMonthWorkdays(todayKey: string): {
 
   for (let day = 1; day <= daysInMonth; day++) {
     const dt = new Date(year, month - 1, day);
-    const dow = dt.getDay(); // 0=Sun .. 5=Fri, 6=Sat
+    const dow = dt.getDay();
     if (dow === 5 || dow === 6) continue;
     const key = `${monthPrefix}-${String(day).padStart(2, '0')}`;
     allMonthWorkdays.push(key);
@@ -64,6 +113,36 @@ function getCurrentMonthWorkdays(todayKey: string): {
   }
 
   return { monthLabel, monthPrefix, workdaysUpToToday, allMonthWorkdays };
+}
+
+/**
+ * Calculates consecutive Sun-Thu reporting streak up to today (or yesterday if today isn't submitted yet).
+ */
+function computeReportingStreak(reportedDates: Set<string>, todayKey: string): number {
+  const [yStr, mStr, dStr] = todayKey.split('-');
+  const cursor = new Date(Number(yStr), Number(mStr) - 1, Number(dStr));
+  const formatLocalKey = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  // If today is not yet submitted, start counting from the previous workday
+  if (!reportedDates.has(todayKey)) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  let streak = 0;
+  for (let i = 0; i < 60; i++) {
+    const dow = cursor.getDay();
+    if (dow !== 5 && dow !== 6) {
+      const k = formatLocalKey(cursor);
+      if (reportedDates.has(k)) {
+        streak += 1;
+      } else {
+        break;
+      }
+    }
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
 }
 
 function getReportDateKey(r: any): string {
@@ -120,6 +199,71 @@ export default function EngineerPersonalDashboard({
     return matchesUserRecord(myUserRecord, uid);
   };
 
+  // Live Status Broadcast state
+  const [workMode, setWorkMode] = useState<WorkModeKey>(
+    (myUserRecord?.workMode as WorkModeKey) || 'In Lab'
+  );
+  const [statusNote, setStatusNote] = useState<string>(myUserRecord?.statusMessage || '');
+  const [savingStatus, setSavingStatus] = useState(false);
+
+  useEffect(() => {
+    if (myUserRecord?.workMode) setWorkMode(myUserRecord.workMode as WorkModeKey);
+    if (typeof myUserRecord?.statusMessage === 'string') {
+      setStatusNote(myUserRecord.statusMessage);
+    }
+  }, [myUserRecord?.workMode, myUserRecord?.statusMessage]);
+
+  // Live DVT QC gates subscription
+  const [dvtResults, setDvtResults] = useState<Record<string, DvtTestResultEntry>>({});
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, DVT_DOC_COLLECTION, DVT_GATES_DOC_ID),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setDvtResults((data?.results || {}) as Record<string, DvtTestResultEntry>);
+        }
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, []);
+
+  const handleUpdateWorkMode = async (option: (typeof WORK_MODE_OPTIONS)[number]) => {
+    if (!myUid || profile?.isFallback || savingStatus) return;
+    setWorkMode(option.key);
+    setSavingStatus(true);
+    try {
+      await updateDoc(doc(db, 'users', myUid), {
+        workMode: option.key,
+        availability: option.availability,
+        lastSeen: new Date().toISOString(),
+      });
+      toast.success(`Live status updated to: ${option.label}`);
+    } catch {
+      toast.error('Failed to update live status');
+    } finally {
+      setSavingStatus(false);
+    }
+  };
+
+  const handleSaveStatusNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!myUid || profile?.isFallback || savingStatus) return;
+    setSavingStatus(true);
+    try {
+      await updateDoc(doc(db, 'users', myUid), {
+        statusMessage: statusNote.trim(),
+        lastSeen: new Date().toISOString(),
+      });
+      toast.success('Status note updated');
+    } catch {
+      toast.error('Failed to save status note');
+    } finally {
+      setSavingStatus(false);
+    }
+  };
+
   const { totalUnread, messagesNeedingReply } = useChatUnread(myUid);
 
   const todayKey = useMemo(() => getCairoTodayKey(), []);
@@ -159,7 +303,7 @@ export default function EngineerPersonalDashboard({
     };
   }, [tasks, myUserRecord, profile, todayKey]);
 
-  // 2. My Reports, Monthly Attendance, Hours, Missed Reports & Manager Feedback
+  // 2. My Reports, Monthly Attendance, Hours, Streak, Missed Reports, Yesterday's Plan & Manager Feedback
   const {
     myReports,
     avgManagerRating,
@@ -170,6 +314,8 @@ export default function EngineerPersonalDashboard({
     monthTotalHours,
     missedDates,
     submittedToday,
+    reportingStreak,
+    carryoverPlan,
     feedbackItems,
   } = useMemo(() => {
     const mine = dailyReports
@@ -187,6 +333,25 @@ export default function EngineerPersonalDashboard({
     const approved = mine.filter((r: any) => r.reviewStatus === 'Approved').length;
     const needsRev = mine.filter((r: any) => r.reviewStatus === 'Needs Revision').length;
 
+    const allReportedDates = new Set<string>(
+      mine.map((r: any) => getReportDateKey(r)).filter(Boolean)
+    );
+    const streak = computeReportingStreak(allReportedDates, todayKey);
+
+    // Yesterday's / latest previous report carryover plan
+    const prevWithPlan = mine.find(
+      (r: any) =>
+        getReportDateKey(r) < todayKey &&
+        typeof r.tomorrowGoals === 'string' &&
+        r.tomorrowGoals.trim().length > 0
+    );
+    const carryover = prevWithPlan
+      ? {
+          date: getReportDateKey(prevWithPlan),
+          plan: String(prevWithPlan.tomorrowGoals).trim(),
+        }
+      : null;
+
     // Current month attendance & hours
     const monthReports = mine.filter((r: any) => getReportDateKey(r).startsWith(monthPrefix));
     const attendedSet = new Set<string>();
@@ -197,9 +362,9 @@ export default function EngineerPersonalDashboard({
       hoursSum += getReportHours(r);
     }
 
-    // Only count missed workdays strictly after the engineer's first report date (so new hires aren't penalized for days before joining)
     const firstReportDate = mine.length > 0 ? getReportDateKey(mine[mine.length - 1]) : todayKey;
-    const effectiveStart = firstReportDate && firstReportDate > `${monthPrefix}-01` ? firstReportDate : `${monthPrefix}-01`;
+    const effectiveStart =
+      firstReportDate && firstReportDate > `${monthPrefix}-01` ? firstReportDate : `${monthPrefix}-01`;
     const missed = workdaysUpToToday.filter(
       (d) => d >= effectiveStart && !attendedSet.has(d)
     );
@@ -255,12 +420,46 @@ export default function EngineerPersonalDashboard({
       monthTotalHours: Math.round(hoursSum * 10) / 10,
       missedDates: missed,
       submittedToday: attendedSet.has(todayKey),
+      reportingStreak: streak,
+      carryoverPlan: carryover,
       feedbackItems: feedback,
     };
   }, [dailyReports, myUserRecord, profile, monthPrefix, workdaysUpToToday, todayKey]);
 
-  // 3. Team Performance Leaderboard (transparent numeric ranking across active engineers)
-  const { leaderboard, myRank, myScore } = useMemo(() => {
+  // 3. My Assigned DVT / Pilot QC Gates
+  const myDvtGates = useMemo(() => {
+    const myNameLower = String(profile?.name || '').trim().toLowerCase();
+    if (!myNameLower) return [];
+    const firstToken = myNameLower.split(/\s+/)[0];
+    if (!firstToken || firstToken.length < 3) return [];
+
+    return DVT_TEST_CATALOG.filter((gate) => {
+      const ownerLower = String(gate.defaultOwner || '').toLowerCase();
+      return ownerLower.includes(myNameLower) || ownerLower.includes(firstToken);
+    }).map((gate) => {
+      const entry = dvtResults[gate.id];
+      return {
+        ...gate,
+        status: entry?.status || 'Pending',
+        measuredValue: entry?.measuredValue || '',
+      };
+    });
+  }, [profile?.name, dvtResults]);
+
+  const dvtStats = useMemo(() => {
+    let pass = 0;
+    let failOrBlocked = 0;
+    let pending = 0;
+    for (const g of myDvtGates) {
+      if (g.status === 'PASS') pass++;
+      else if (g.status === 'FAIL' || g.status === 'BLOCKED') failOrBlocked++;
+      else pending++;
+    }
+    return { total: myDvtGates.length, pass, failOrBlocked, pending };
+  }, [myDvtGates]);
+
+  // 4. Team Performance Leaderboard + Actionable Next-Rank Coaching Tip
+  const { leaderboard, myRank, myScore, nextRankTip } = useMemo(() => {
     const activeEngineers = users.filter((u: any) => {
       if (!u || u.isBlocked) return false;
       const role = String(u.role || '').trim().toLowerCase();
@@ -316,12 +515,44 @@ export default function EngineerPersonalDashboard({
     scored.sort((a, b) => b.score - a.score || b.monthDays - a.monthDays);
     const idx = scored.findIndex((s) => s.isMe);
 
+    let tip = '';
+    if (idx === 0) {
+      tip = 'You hold #1 in the lab! Keep submitting daily reports on time and closing priority tasks to maintain your lead.';
+    } else if (idx > 0) {
+      const above = scored[idx - 1];
+      const gap = Math.max(1, above.score - scored[idx].score + 1);
+      const actions: string[] = [];
+      if (missedDates.length > 0) {
+        actions.push(`submit ${Math.min(2, missedDates.length)} missed report${missedDates.length > 1 ? 's' : ''}`);
+      }
+      if (priorityTasks.length > 0) {
+        actions.push(`complete 1–2 open tasks`);
+      }
+      if (needsRevisionCount > 0) {
+        actions.push(`address ${needsRevisionCount} report revision note${needsRevisionCount > 1 ? 's' : ''}`);
+      }
+      const actionStr = actions.length > 0 ? actions.join(' or ') : 'keep logging high-quality daily updates';
+      tip = `You are only ${gap} pt${gap > 1 ? 's' : ''} behind Rank #${idx} — ${actionStr} to move up.`;
+    }
+
     return {
       leaderboard: scored,
       myRank: idx >= 0 ? idx + 1 : null,
       myScore: idx >= 0 ? scored[idx].score : null,
+      nextRankTip: tip,
     };
-  }, [users, tasks, dailyReports, workdaysUpToToday, monthPrefix, myUid, profile?.email]);
+  }, [
+    users,
+    tasks,
+    dailyReports,
+    workdaysUpToToday,
+    monthPrefix,
+    myUid,
+    profile?.email,
+    missedDates.length,
+    priorityTasks.length,
+    needsRevisionCount,
+  ]);
 
   const getProductNameForTask = (task: any): string => {
     const phase = phases.find((p: any) => p.id === task.phaseId);
@@ -331,9 +562,9 @@ export default function EngineerPersonalDashboard({
   };
 
   return (
-    <div className="space-y-6 pb-10 max-w-7xl mx-auto">
-      {/* Top Hero Banner: Engineer Identity, Live Rank & Primary CTAs */}
-      <section className="rounded-3xl bg-[#070D19] text-white p-5 sm:p-6 border border-slate-800 shadow-xl relative overflow-hidden">
+    <div className="space-y-5 pb-10 max-w-7xl mx-auto">
+      {/* Top Hero Banner: Identity, Rank, Reporting Streak & Primary CTAs */}
+      <section className="rounded-3xl bg-[#070D19] text-white p-5 sm:p-6 border border-slate-800 shadow-xl relative overflow-hidden space-y-4">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(32,152,208,0.22),transparent_45%)]" />
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
@@ -356,13 +587,19 @@ export default function EngineerPersonalDashboard({
                     </span>
                   </span>
                 )}
+                {reportingStreak > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-orange-500/20 text-orange-300 border border-orange-400/30">
+                    <Flame className="w-3 h-3" />
+                    <span>{reportingStreak}-Day Streak</span>
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-300 mt-1">
                 {monthLabel} •{' '}
                 {submittedToday ? (
-                  <span className="text-emerald-400 font-bold">Today&apos;s report submitted ✓</span>
+                  <span className="text-emerald-400 font-bold">Today&apos;s report submitted</span>
                 ) : (
-                  <span className="text-amber-300 font-bold">Today&apos;s daily report is still pending</span>
+                  <span className="text-amber-300 font-bold">Today&apos;s daily report is pending</span>
                 )}
               </p>
             </div>
@@ -405,7 +642,83 @@ export default function EngineerPersonalDashboard({
             </button>
           </div>
         </div>
+
+        {/* Today's Live Status Broadcast Bar */}
+        <div className="relative z-10 pt-3.5 border-t border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-400 mr-1">
+              <Radio className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Live Status:</span>
+            </span>
+            {WORK_MODE_OPTIONS.map((opt) => {
+              const active = workMode === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  disabled={savingStatus}
+                  onClick={() => handleUpdateWorkMode(opt)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                    active
+                      ? opt.activeClass
+                      : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleSaveStatusNote} className="flex items-center gap-2 flex-1 max-w-md">
+            <input
+              type="text"
+              value={statusNote}
+              onChange={(e) => setStatusNote(e.target.value)}
+              placeholder="Current focus note (e.g. Testing Smart Switch Rev2 power rail)..."
+              className="flex-1 text-xs px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-white placeholder:text-slate-400 focus:outline-none focus:border-[#5CC2F2]"
+            />
+            <button
+              type="submit"
+              disabled={savingStatus}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+            >
+              <Send className="w-3 h-3" />
+              <span>Update</span>
+            </button>
+          </form>
+        </div>
       </section>
+
+      {/* Today's Focus Banner (Auto-loaded from Yesterday's Tomorrow Plan) */}
+      {carryoverPlan && (
+        <section className="rounded-2xl bg-sky-50/80 border border-sky-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="p-2 rounded-xl bg-[#2098D0]/15 text-[#116b96] shrink-0 mt-0.5">
+              <Target className="w-4.5 h-4.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#116b96]">
+                  Today&apos;s Focus (From Your {carryoverPlan.date} Plan)
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm font-medium text-slate-800 mt-1 whitespace-pre-wrap leading-relaxed">
+                {carryoverPlan.plan}
+              </p>
+            </div>
+          </div>
+          {!submittedToday && (
+            <button
+              type="button"
+              onClick={() => navigate(`/reports?openComposer=1&date=${todayKey}`)}
+              className="px-3.5 py-2 rounded-xl bg-[#2098D0] hover:bg-[#1982B3] text-white text-xs font-bold shrink-0 self-start sm:self-center cursor-pointer"
+            >
+              Log Progress
+            </button>
+          )}
+        </section>
+      )}
 
       {/* 4 Core Personal Performance KPIs */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -499,14 +812,14 @@ export default function EngineerPersonalDashboard({
             </span>
           </div>
           <p className="text-[11px] font-semibold text-slate-600">
-            {missedDates.length === 0 ? 'Perfect streak this month! 🔥' : 'Click a missed date below to fill'}
+            {missedDates.length === 0 ? 'Zero missed reports this month!' : 'Select any red date below to submit'}
           </p>
         </div>
       </section>
 
       {/* Main 2-Column Workspace Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN (7 Cols): Priority Tasks + Manager Feedback + Monthly Attendance */}
+        {/* LEFT COLUMN (7 Cols): Priority Tasks + DVT QC Gates + Manager Feedback + Monthly Attendance */}
         <div className="xl:col-span-7 space-y-6">
           {/* 1. Tasks To Work On Now */}
           <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
@@ -517,7 +830,7 @@ export default function EngineerPersonalDashboard({
                   <span>My Priority Tasks To Work On ({priorityTasks.length})</span>
                 </h2>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Ordered by blockers, overdue dates, and priority
+                  Sorted by blockers, overdue deadlines, and priority
                 </p>
               </div>
               <button
@@ -532,7 +845,7 @@ export default function EngineerPersonalDashboard({
 
             {priorityTasks.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
-                All your assigned tasks are completed! 🎉
+                All your assigned tasks are completed. Great job!
               </div>
             ) : (
               <ul className="divide-y divide-slate-100">
@@ -591,7 +904,7 @@ export default function EngineerPersonalDashboard({
                           )}
                           {subtasks.length > 0 && (
                             <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">
-                              ✓ {subDone}/{subtasks.length}
+                              {subDone}/{subtasks.length} steps
                             </span>
                           )}
                         </div>
@@ -604,7 +917,79 @@ export default function EngineerPersonalDashboard({
             )}
           </section>
 
-          {/* 2. Manager Feedback & Comments on Previous Reports */}
+          {/* 2. Assigned DVT / Pilot QC Gates (Shown automatically when engineer owns QC gates) */}
+          {dvtStats.total > 0 && (
+            <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[#2098D0]" />
+                    <span>My Assigned DVT QC Gates ({dvtStats.pass}/{dvtStats.total} PASS)</span>
+                  </h2>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Hardware &amp; firmware verification gates required before pilot release
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/products?tab=qc')}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#116b96] hover:underline cursor-pointer shrink-0"
+                >
+                  <span>Open DVT QC</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    PASS: {dvtStats.pass}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+                    Pending: {dvtStats.pending}
+                  </span>
+                  {dvtStats.failOrBlocked > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200">
+                      FAIL / Blocked: {dvtStats.failOrBlocked}
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  {myDvtGates
+                    .filter((g) => g.status !== 'PASS')
+                    .slice(0, 4)
+                    .map((gate) => (
+                      <div
+                        key={gate.id}
+                        onClick={() => navigate('/products?tab=qc')}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200/70 text-xs cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 shrink-0">
+                            {gate.id}
+                          </span>
+                          <span className="font-semibold text-slate-800 truncate">{gate.name}</span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border shrink-0 ${
+                            gate.status === 'FAIL'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : gate.status === 'BLOCKED'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-white text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {gate.status}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* 3. Manager Feedback & Comments on Previous Reports */}
           <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
@@ -676,7 +1061,7 @@ export default function EngineerPersonalDashboard({
             )}
           </section>
 
-          {/* 3. Monthly Attendance & Missed Reports Calendar Strip */}
+          {/* 4. Monthly Attendance & Missed Reports Calendar Strip */}
           <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -762,7 +1147,7 @@ export default function EngineerPersonalDashboard({
 
         {/* RIGHT COLUMN (5 Cols): Chat Messages Needing Reply + Team Performance Ranking */}
         <div className="xl:col-span-5 space-y-6">
-          {/* 4. Chat Messages Needing Reply */}
+          {/* 5. Chat Messages Needing Reply */}
           <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
@@ -832,7 +1217,7 @@ export default function EngineerPersonalDashboard({
             )}
           </section>
 
-          {/* 5. Live Team Performance Ranking */}
+          {/* 6. Live Team Performance Ranking + Next-Rank Coaching Tip */}
           <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
@@ -850,6 +1235,13 @@ export default function EngineerPersonalDashboard({
                 </span>
               )}
             </div>
+
+            {nextRankTip && (
+              <div className="px-5 py-3 bg-amber-50/70 border-b border-amber-100 flex items-start gap-2 text-xs text-amber-900">
+                <TrendingUp className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <p className="font-semibold leading-snug">{nextRankTip}</p>
+              </div>
+            )}
 
             <ul className="divide-y divide-slate-100">
               {leaderboard.map((row, index) => {
