@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   buildDiscussInChatUrl,
@@ -37,9 +36,6 @@ import { notifyTelegramEvent } from '../lib/telegramNotifier';
 import TaskQuickAddBar from '../components/tasks/TaskQuickAddBar';
 import TaskDetailDrawer from '../components/tasks/TaskDetailDrawer';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
-import 'katex/dist/katex.min.css';
 import toast from 'react-hot-toast';
 import { syncReportingSummaryToFirestore } from '../services/reportingSyncService';
 import { useAppData } from '../contexts/AppDataContext';
@@ -149,67 +145,8 @@ export default function Tasks() {
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   const [groupBy, setGroupBy] = useState<'phase' | 'product' | 'assignee' | 'status'>('phase');
   const [kpiFilter, setKpiFilter] = useState<'' | 'overdue' | 'dueToday' | 'blocked' | 'inProgress' | 'completed'>('');
-  const [taskSummary, setTaskSummary] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-
-  // SMTP Task Deadline Daily Summaries State
-  const [isSendingSummaries, setIsSendingSummaries] = useState(false);
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
-  const [previewHtml, setPreviewHtml] = useState<string>('');
-  const [previewStats, setPreviewStats] = useState<any>(null);
-  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
-
-  const handleSendDailyTaskSummaries = async () => {
-    setIsSendingSummaries(true);
-    try {
-      const res = await fetch('/api/send-task-deadline-summaries', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ forceSend: true })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        toast.success(`Task Deadline Summaries sent via SMTP to ${data.sentCount || 0} recipient(s)!`);
-      } else {
-        toast.error(data.error || 'Failed to send daily task summaries via SMTP.');
-      }
-    } catch (err: any) {
-      console.error(err);
-      toast.error('Network error connecting to server.');
-    } finally {
-      setIsSendingSummaries(false);
-    }
-  };
-
-  const handleOpenPreview = async () => {
-    setIsLoadingPreview(true);
-    setIsPreviewOpen(true);
-    try {
-      const res = await fetch('/api/preview-task-deadline-summary', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetEmail: profile?.email,
-          targetUserId: profile?.uid,
-          tasks,
-          users
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setPreviewHtml(data.html);
-        setPreviewStats(data.stats);
-      } else {
-        toast.error(data.error ? `Failed to load email preview: ${data.error}` : 'Failed to load email preview.');
-      }
-    } catch (err: any) {
-      console.error(err);
-      toast.error('Network error loading preview.');
-    } finally {
-      setIsLoadingPreview(false);
-    }
-  };
 
   const deadlineMetrics = useMemo(() => {
     const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
@@ -584,23 +521,6 @@ export default function Tasks() {
 
   const generateTaskExplanationWithAI = () => generateTaskExplanation(editingTask?.title || '', (val) => setEditingTask((prev: any) => ({ ...prev, expectedOutput: val })));
   const generateNewTaskExplanationWithAI = () => generateTaskExplanation(newTask.title, (val) => setNewTask((prev: any) => ({ ...prev, expectedOutput: val })));
-
-  const summarizeTaskOutput = async (text: string) => {
-    if (!text) return;
-    setIsGenerating(true);
-    try {
-      const response = await getGeminiClient().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Please provide a concise summary of the following task expected output:\n\n${text}`,
-      });
-      setTaskSummary(response.text || 'No summary generated');
-    } catch (error) {
-      console.error('AI summarization failed:', error);
-      toast.error(`Failed to summarize: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setIsGenerating(false);
-    }
-  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -1169,75 +1089,30 @@ export default function Tasks() {
       transition={{ duration: 0.4 }}
       className="space-y-6 max-w-7xl mx-auto px-1"
     >
-      {/* Header Row */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 font-display flex items-center gap-2">
-            Tasks Board
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">Manage and track your technical deliverables of phases across products.</p>
-        </div>
-        
-        <div className="flex items-center gap-3 w-full sm:w-auto">
-          <button 
-            onClick={() => window.location.reload()}
-            className="text-xs p-2.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-all flex items-center gap-1.5"
-            title="Refresh database records"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Sync</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Task Deadline Notifications & SMTP Summary Control Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 rounded-2xl shadow-lg border border-indigo-900/40 space-y-4">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold tracking-wide uppercase flex items-center gap-1">
-                <Clock className="w-3 h-3 text-indigo-400" /> Daily Deadline Summaries
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium">
-                SMTP Integrated
-              </span>
-            </div>
-            <h3 className="text-lg font-bold text-white tracking-tight font-display flex items-center gap-2">
-              Daily Task Deadline Notification System
-            </h3>
-            <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              Automated daily summaries evaluate stored task deadlines in Firestore and dispatch emails to team members every morning at 8:00 AM (Cairo Time) via SMTP.
+      {/* Compact SPX Header & Clickable KPI Strip */}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 font-display">
+              Tasks Board
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Track deliverables, checklists, and blockers across active SPX products.
             </p>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-            <button
-              onClick={handleOpenPreview}
-              className="flex-1 sm:flex-none px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all border border-white/15 flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Eye className="w-4 h-4 text-indigo-300" />
-              <span>Preview Email Summary</span>
-            </button>
-
-            <button
-              onClick={handleSendDailyTaskSummaries}
-              disabled={isSendingSummaries}
-              className="flex-1 sm:flex-none px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-600/30 flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Paperclip className={`w-4 h-4 ${isSendingSummaries ? 'animate-spin' : ''}`} />
-              <span>{isSendingSummaries ? 'Sending via SMTP...' : 'Send Daily Summaries Now'}</span>
-            </button>
-          </div>
+          <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg self-start sm:self-auto">
+            {sortedTasks.length} of {tasks.length} tasks shown
+          </span>
         </div>
 
         {/* Interactive Clickable KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/10 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
           {[
-            { key: 'overdue' as const, count: deadlineMetrics.overdue, label: 'Overdue', sub: 'Past deadline', bg: 'bg-red-500/20 text-red-300', ring: 'ring-red-400 border-red-400/60' },
-            { key: 'dueToday' as const, count: deadlineMetrics.dueToday, label: 'Due Today', sub: 'Action needed', bg: 'bg-amber-500/20 text-amber-300', ring: 'ring-amber-400 border-amber-400/60' },
-            { key: 'blocked' as const, count: deadlineMetrics.blocked, label: 'Blocked', sub: 'Needs unblock', bg: 'bg-rose-500/25 text-rose-300', ring: 'ring-rose-400 border-rose-400/60' },
-            { key: 'inProgress' as const, count: deadlineMetrics.inProgress, label: 'In Progress', sub: 'Active work', bg: 'bg-sky-500/20 text-sky-300', ring: 'ring-sky-400 border-sky-400/60' },
-            { key: 'completed' as const, count: deadlineMetrics.completed, label: 'Completed', sub: 'Done & verified', bg: 'bg-emerald-500/20 text-emerald-300', ring: 'ring-emerald-400 border-emerald-400/60' },
+            { key: 'overdue' as const, count: deadlineMetrics.overdue, label: 'Overdue', sub: 'Past deadline', bg: 'bg-rose-500/15 text-rose-600', ring: 'ring-rose-500 border-rose-400' },
+            { key: 'dueToday' as const, count: deadlineMetrics.dueToday, label: 'Due Today', sub: 'Action needed', bg: 'bg-amber-500/15 text-amber-600', ring: 'ring-amber-500 border-amber-400' },
+            { key: 'blocked' as const, count: deadlineMetrics.blocked, label: 'Blocked', sub: 'Needs unblock', bg: 'bg-red-500/15 text-red-600', ring: 'ring-red-500 border-red-400' },
+            { key: 'inProgress' as const, count: deadlineMetrics.inProgress, label: 'In Progress', sub: 'Active work', bg: 'bg-sky-500/15 text-sky-600', ring: 'ring-sky-500 border-sky-400' },
+            { key: 'completed' as const, count: deadlineMetrics.completed, label: 'Completed', sub: 'Done & verified', bg: 'bg-emerald-500/15 text-emerald-600', ring: 'ring-emerald-500 border-emerald-400' },
           ].map((kpi) => {
             const active = kpiFilter === kpi.key;
             return (
@@ -1247,16 +1122,16 @@ export default function Tasks() {
                 onClick={() => setKpiFilter(active ? '' : kpi.key)}
                 className={`text-left rounded-xl p-2.5 flex items-center gap-2.5 border transition-all cursor-pointer ${
                   active
-                    ? `bg-white/15 ring-2 ${kpi.ring}`
-                    : 'bg-white/5 border-white/10 hover:bg-white/10'
+                    ? `bg-slate-900 text-white ring-2 ${kpi.ring} shadow-sm`
+                    : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-xs'
                 }`}
               >
                 <div className={`w-8 h-8 rounded-lg ${kpi.bg} flex items-center justify-center font-extrabold text-sm shrink-0`}>
                   {kpi.count}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] font-bold text-white uppercase tracking-wider truncate">{kpi.label}</div>
-                  <div className="text-[10px] text-slate-400 truncate">{kpi.sub}</div>
+                  <div className={`text-[11px] font-bold uppercase tracking-wider truncate ${active ? 'text-white' : 'text-slate-800'}`}>{kpi.label}</div>
+                  <div className={`text-[10px] truncate ${active ? 'text-slate-300' : 'text-slate-400'}`}>{kpi.sub}</div>
                 </div>
               </button>
             );
@@ -1393,27 +1268,6 @@ export default function Tasks() {
                 Kanban
               </button>
             </div>
-
-            <button
-              onClick={() => {
-                setNewTask({
-                  productId: '',
-                  phaseId: '',
-                  title: '',
-                  assignedTo: '',
-                  status: 'Pending',
-                  priority: 'Medium',
-                  expectedOutput: '',
-                  dueDate: '',
-                  estimatedEffort: ''
-                });
-                setIsCreateOpen(true);
-              }}
-              className="bg-slate-900 text-white hover:bg-slate-800 flex items-center gap-1 px-4 py-2.5 text-xs font-bold rounded-xl transition-all shadow-xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Task</span>
-            </button>
           </div>
         </div>
 
@@ -1894,7 +1748,7 @@ export default function Tasks() {
                           exit={{ opacity: 0, scale: 0.98 }}
                           transition={{ duration: 0.2, delay: taskIndex * 0.03 }}
                           className="p-5 hover:bg-slate-50/40 transition-all cursor-pointer relative"
-                          onClick={() => { setViewingTask(task); setTaskSummary(null); }}
+                          onClick={() => { setViewingTask(task); }}
                         >
                           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                             <div className="flex-1 space-y-2">
@@ -2014,8 +1868,6 @@ export default function Tasks() {
                                         </span>
                                       </span>
                                     )}
-
-                                    <TaskActivityHoverPreview task={task} activityLogs={activityLogs} />
                                   </div>
 
                                   {/* Assignee pill */}
@@ -2103,7 +1955,7 @@ export default function Tasks() {
                   phases={phases} 
                   users={users}
                   activityLogs={activityLogs}
-                  onTaskClick={(task) => { setViewingTask(task); setTaskSummary(null); }}
+                  onTaskClick={(task) => { setViewingTask(task); }}
                   onPriorityChange={handlePriorityChange}
                   onAddTaskWithStatus={(colStatus) => {
                     setNewTask({
@@ -2162,7 +2014,7 @@ export default function Tasks() {
         return (
           <TaskDetailDrawer
             task={currentTask}
-            onClose={() => { setViewingTask(null); setTaskSummary(null); }}
+            onClose={() => { setViewingTask(null); }}
             products={products}
             phases={phases}
             users={users}
@@ -2499,81 +2351,6 @@ export default function Tasks() {
       )}
       </AnimatePresence>
 
-      {/* Email Preview Modal */}
-      <AnimatePresence>
-        {isPreviewOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-xs p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden"
-            >
-              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 font-display">Daily Task Deadline Summary Email Preview</h3>
-                    <p className="text-xs text-slate-500">Live preview of the HTML template dispatched to users via SMTP</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setIsPreviewOpen(false)}
-                  className="text-slate-400 hover:text-slate-600 p-2 rounded-lg hover:bg-slate-200/60 transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="p-6 overflow-y-auto flex-1 bg-slate-100/60">
-                {isLoadingPreview ? (
-                  <div className="flex flex-col items-center justify-center py-20 gap-3 text-slate-500">
-                    <RefreshCw className="w-8 h-8 animate-spin text-indigo-600" />
-                    <p className="text-xs font-semibold">Generating live email preview from Firestore task deadlines...</p>
-                  </div>
-                ) : (
-                  <div className="max-w-3xl mx-auto shadow-md rounded-2xl overflow-hidden border border-slate-200 bg-white">
-                    <iframe
-                      title="Email Preview"
-                      srcDoc={previewHtml}
-                      className="w-full h-[550px] border-0"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
-                <div className="text-xs text-slate-500">
-                  {previewStats ? (
-                    <span>Stats: <strong>{previewStats.overdueCount}</strong> Overdue, <strong>{previewStats.dueTodayCount}</strong> Due Today, <strong>{previewStats.upcomingCount}</strong> Upcoming</span>
-                  ) : 'Ready'}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setIsPreviewOpen(false)}
-                    className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Close Preview
-                  </button>
-                  <button
-                    onClick={() => {
-                      setIsPreviewOpen(false);
-                      handleSendDailyTaskSummaries();
-                    }}
-                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Paperclip className="w-3.5 h-3.5" />
-                    <span>Send Summaries Now via SMTP</span>
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
       {/* Full-screen Confetti Overlay */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 9999 }}>
         {confetti.map((c) => (
@@ -2622,7 +2399,7 @@ function ExpandableMarkdownText({ text, truncateLength = 150 }: { text: string, 
   return (
     <div className="text-sm text-slate-700 flex-1">
       <div className={`prose prose-sm prose-slate max-w-none ${!expanded && isLong ? 'line-clamp-2' : ''}`}>
-        <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{displayText}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayText}</ReactMarkdown>
       </div>
       {isLong && (
         <button
@@ -2847,8 +2624,6 @@ function KanbanTask({
               <span className="truncate max-w-[70px]">{task.dueDate.replace(/^\d{4}-/, '')}</span>
             </span>
           )}
-
-          <TaskActivityHoverPreview task={task} activityLogs={activityLogs} compact />
         </div>
 
         {/* Assignee Monogram Avatar bubble */}
@@ -2868,316 +2643,6 @@ function KanbanTask({
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function TaskActivityHoverPreview({
-  task,
-  activityLogs,
-  compact = false
-}: {
-  task: any;
-  activityLogs: any[];
-  compact?: boolean;
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [isLocked, setIsLocked] = useState(false);
-  const [coords, setCoords] = useState<{ top?: number; bottom?: number; left: number; placeAbove: boolean } | null>(null);
-  const triggerRef = useRef<HTMLDivElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const timeoutRef = useRef<any>(null);
-
-  const updatePosition = () => {
-    if (!triggerRef.current) return;
-    const rect = triggerRef.current.getBoundingClientRect();
-    const popoverWidth = 320;
-    const estimatedHeight = 250;
-
-    // Check whether to place above or below based on viewport space
-    const placeAbove = rect.top > estimatedHeight + 30;
-    
-    // Horizontal positioning within viewport bounds
-    let left = rect.left - (compact ? 130 : 20);
-    if (left + popoverWidth > window.innerWidth - 16) {
-      left = window.innerWidth - popoverWidth - 16;
-    }
-    if (left < 16) left = 16;
-
-    if (placeAbove) {
-      setCoords({
-        bottom: window.innerHeight - rect.top + 8,
-        left,
-        placeAbove: true,
-      });
-    } else {
-      setCoords({
-        top: rect.bottom + 8,
-        left,
-        placeAbove: false,
-      });
-    }
-  };
-
-  const handleMouseEnter = () => {
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    updatePosition();
-    setIsOpen(true);
-  };
-
-  const handleMouseLeave = () => {
-    if (isLocked) return;
-    timeoutRef.current = setTimeout(() => {
-      setIsOpen(false);
-    }, 250);
-  };
-
-  const handleToggleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (isOpen && isLocked) {
-      setIsLocked(false);
-      setIsOpen(false);
-    } else {
-      updatePosition();
-      setIsOpen(true);
-      setIsLocked(true);
-    }
-  };
-
-  // Close on Escape or click outside when locked
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsOpen(false);
-        setIsLocked(false);
-      }
-    };
-
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        triggerRef.current &&
-        !triggerRef.current.contains(e.target as Node) &&
-        popoverRef.current &&
-        !popoverRef.current.contains(e.target as Node)
-      ) {
-        setIsOpen(false);
-        setIsLocked(false);
-      }
-    };
-
-    const handleScroll = () => {
-      if (!isLocked) {
-        setIsOpen(false);
-      } else {
-        updatePosition();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('mousedown', handleClickOutside);
-    window.addEventListener('scroll', handleScroll, true);
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('scroll', handleScroll, true);
-    };
-  }, [isOpen, isLocked]);
-
-  const taskLogs = useMemo(() => {
-    if (!task) return [];
-    const matched = (activityLogs || []).filter((log: any) => {
-      if (log.targetId && log.targetId === task.id) return true;
-      if (log.targetTitle && task.title && log.targetTitle.trim().toLowerCase() === task.title.trim().toLowerCase()) return true;
-      if (log.description && task.title && log.description.toLowerCase().includes(task.title.toLowerCase())) return true;
-      return false;
-    });
-
-    if (matched.length > 0) {
-      return matched.slice(0, 3);
-    }
-
-    // Synthesize fallback activity items from task state so preview is always informative
-    const syntheticLogs: any[] = [];
-    
-    // Comments if any
-    if (Array.isArray(task.comments) && task.comments.length > 0) {
-      task.comments.slice(-2).reverse().forEach((c: any, i: number) => {
-        syntheticLogs.push({
-          id: `synth-comment-${i}`,
-          type: 'comment_added',
-          description: c.text || 'Added a comment',
-          userName: c.userName || 'Team member',
-          userRole: 'Comment',
-          timestamp: c.createdAt || c.timestamp
-        });
-      });
-    }
-
-    // Status update log
-    if (task.status) {
-      syntheticLogs.push({
-        id: `synth-status-${task.id}`,
-        type: 'task_status',
-        description: `Task status is currently set to "${task.status}"`,
-        userName: task.assignedToName || 'System',
-        userRole: 'Status',
-        timestamp: task.updatedAt || task.createdAt || new Date().toISOString()
-      });
-    }
-
-    // Task Creation log
-    syntheticLogs.push({
-      id: `synth-created-${task.id}`,
-      type: 'task_created',
-      description: `Task created with ${task.priority || 'Medium'} priority`,
-      userName: task.createdByName || 'Creator',
-      userRole: 'Creation',
-      timestamp: task.createdAt || new Date(Date.now() - 3600000 * 24).toISOString()
-    });
-
-    return syntheticLogs.slice(0, 3);
-  }, [task, activityLogs]);
-
-  const formatLogTime = (ts?: string) => {
-    if (!ts) return 'recently';
-    try {
-      const d = new Date(ts);
-      if (isNaN(d.getTime())) return 'recently';
-      return formatDistanceToNow(d, { addSuffix: true });
-    } catch {
-      return 'recently';
-    }
-  };
-
-  const getLogIcon = (type?: string, desc?: string) => {
-    const text = (desc || '').toLowerCase();
-    if (type === 'task_completed' || text.includes('completed') || text.includes('done')) {
-      return <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />;
-    }
-    if (type === 'file_uploaded' || text.includes('file') || text.includes('attachment') || text.includes('upload')) {
-      return <FileUp className="w-3.5 h-3.5 text-indigo-500 shrink-0" />;
-    }
-    if (type === 'comment_added' || text.includes('comment')) {
-      return <MessageSquare className="w-3.5 h-3.5 text-violet-500 shrink-0" />;
-    }
-    if (type === 'task_created' || text.includes('created')) {
-      return <Plus className="w-3.5 h-3.5 text-blue-500 shrink-0" />;
-    }
-    return <Activity className="w-3.5 h-3.5 text-amber-500 shrink-0" />;
-  };
-
-  return (
-    <div 
-      ref={triggerRef}
-      className="relative inline-flex items-center"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <button
-        type="button"
-        onClick={handleToggleClick}
-        className={`inline-flex items-center gap-1 rounded-md text-[10px] font-semibold transition-all cursor-pointer ${
-          compact
-            ? 'px-1.5 py-0.5 bg-slate-100/90 hover:bg-indigo-50 text-slate-500 hover:text-indigo-600 border border-slate-200/70 hover:border-indigo-300'
-            : 'px-2 py-0.5 bg-slate-100/90 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200/80 hover:border-indigo-300'
-        } ${isOpen ? 'ring-2 ring-indigo-500/25 bg-indigo-50 text-indigo-700 border-indigo-300' : ''}`}
-        title="Hover or click to preview task activity logs"
-      >
-        <Activity className={`w-3 h-3 ${taskLogs.length > 0 ? 'text-indigo-500 animate-pulse' : 'text-slate-400'}`} />
-        <span className="font-mono text-[10px]">
-          {compact ? `${taskLogs.length}` : `${taskLogs.length} ${taskLogs.length === 1 ? 'log' : 'logs'}`}
-        </span>
-      </button>
-
-      {isOpen && coords && typeof document !== 'undefined' && createPortal(
-        <div
-          ref={popoverRef}
-          style={{
-            position: 'fixed',
-            top: coords.top !== undefined ? coords.top : undefined,
-            bottom: coords.bottom !== undefined ? coords.bottom : undefined,
-            left: coords.left,
-            zIndex: 99999,
-          }}
-          onMouseEnter={handleMouseEnter}
-          onMouseLeave={handleMouseLeave}
-          onClick={(e) => e.stopPropagation()}
-          className="w-80 bg-white/98 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200/90 p-3.5 text-left pointer-events-auto select-text"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="p-1 rounded-lg bg-indigo-50 text-indigo-600">
-                <Activity className="w-3.5 h-3.5" />
-              </span>
-              <div className="min-w-0">
-                <h5 className="text-xs font-bold text-slate-800 truncate">
-                  Task Activity Preview
-                </h5>
-                <p className="text-[10px] text-slate-400 truncate max-w-[160px]">
-                  {task.title}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-200/60">
-                Last {Math.max(taskLogs.length, 1)}
-              </span>
-              {isLocked && (
-                <button
-                  type="button"
-                  onClick={() => { setIsOpen(false); setIsLocked(false); }}
-                  className="p-1 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-100 cursor-pointer"
-                  title="Close preview"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Logs List */}
-          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-            {taskLogs.map((log: any, idx: number) => (
-              <div 
-                key={log.id || idx} 
-                className="p-2 rounded-xl bg-slate-50/80 hover:bg-slate-50 border border-slate-100 transition-colors space-y-1"
-              >
-                <div className="flex items-center justify-between text-[11px] gap-2">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-800 min-w-0">
-                    {getLogIcon(log.type, log.description)}
-                    <span className="truncate text-xs font-medium text-slate-900">
-                      {log.userName || 'Team member'}
-                    </span>
-                    {log.userRole && (
-                      <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-1 rounded uppercase shrink-0">
-                        {log.userRole}
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[9px] text-slate-400 font-mono shrink-0 whitespace-nowrap">
-                    {formatLogTime(log.timestamp)}
-                  </span>
-                </div>
-
-                <p className="text-[11px] text-slate-600 leading-snug pl-5">
-                  {log.description}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[9px] text-slate-400">
-            <span>Hover or click badge to toggle</span>
-            <span className="text-indigo-600 font-semibold">Press Esc to close</span>
-          </div>
-        </div>,
-        document.body
-      )}
     </div>
   );
 }
