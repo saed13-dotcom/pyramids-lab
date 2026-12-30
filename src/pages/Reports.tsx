@@ -15,6 +15,7 @@ import { db, handleFirestoreError, OperationType, logActivity } from '../firebas
 import { useAuth } from '../contexts/AuthContext';
 import { format, subDays } from 'date-fns';
 import { uploadToDrive } from '../lib/drive';
+import { notifyTelegramEvent } from '../lib/telegramNotifier';
 import {
   Send,
   FileText,
@@ -467,6 +468,7 @@ export default function Reports() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          isUpdate: Boolean(editingReportId),
           report: {
             ...payload,
             userName: profile.name || profile.email || 'Team Member',
@@ -553,10 +555,19 @@ export default function Reports() {
 
   const handleUpdateReportStatus = async (reportId: string, newStatus: string) => {
     try {
+      const targetReport = reports.find((r) => r.id === reportId);
       await updateDoc(doc(db, 'dailyReports', reportId), {
         reviewStatus: newStatus,
         reviewedBy: profile?.name || profile?.email,
         reviewedAt: new Date().toISOString(),
+      });
+      notifyTelegramEvent({
+        category: 'report',
+        action: 'Report Review Updated',
+        title: `${targetReport?.userName || 'Engineer'} (${targetReport?.date || 'Daily Report'}) → ${newStatus}`,
+        actor: profile?.name || profile?.email || 'Manager',
+        priority: newStatus === 'Needs Revision' ? 'high' : 'normal',
+        path: '/reports',
       });
       toast.success(`Status updated to ${newStatus}`);
     } catch (err) {
@@ -586,6 +597,15 @@ export default function Reports() {
       });
       setNoteInputs((prev) => ({ ...prev, [report.id]: '' }));
       setExpandedNotesReportId(report.id);
+
+      notifyTelegramEvent({
+        category: 'report',
+        action: 'New Note on Daily Report',
+        title: `${report.userName || 'Engineer'} (${report.date || 'Daily Report'})`,
+        actor: profile.name || profile.email || 'Team Member',
+        details: text.slice(0, 260),
+        path: '/reports',
+      });
 
       const { uids: mentionedUids } = extractMentionedUidsFromText(text, users, profile.uid);
       const notifyTargets = new Set<string>(mentionedUids);

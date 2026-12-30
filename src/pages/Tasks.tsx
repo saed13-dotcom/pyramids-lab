@@ -33,6 +33,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import ReactMarkdown from 'react-markdown';
 import { emitLabTaskEvent } from '../services/labWebhookService';
+import { notifyTelegramEvent } from '../lib/telegramNotifier';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -255,6 +256,15 @@ export default function Tasks() {
       });
       setNewCommentText('');
 
+      notifyTelegramEvent({
+        category: 'task',
+        action: 'New Comment on Task',
+        title: viewingTask.title || 'Task',
+        actor: profile.name || profile.email || 'Engineer',
+        details: text.slice(0, 260),
+        path: `/tasks?taskId=${encodeURIComponent(viewingTask.id)}`,
+      });
+
       const { uids: mentionedUids } = extractMentionedUidsFromText(text, users, profile.uid);
       const notifyTargets = new Set<string>(mentionedUids);
       if (viewingTask.assignedTo && viewingTask.assignedTo !== profile.uid) {
@@ -323,6 +333,16 @@ export default function Tasks() {
           }
           await updateDoc(doc(db, 'tasks', activeId), updateData);
           
+          notifyTelegramEvent({
+            category: 'task',
+            action: targetStatus === 'Completed' ? 'Task Completed' : 'Task Status Changed',
+            title: activeTask.title || 'Task',
+            actor: profile?.name || profile?.email || 'Engineer',
+            details: `${activeTask.status} → ${targetStatus}`,
+            priority: activeTask.priority === 'Critical' ? 'p0' : activeTask.priority === 'High' ? 'high' : 'normal',
+            path: `/tasks?taskId=${encodeURIComponent(activeId)}`,
+          });
+
           // Auto sync updated reporting metrics to Firestore
           syncReportingSummaryToFirestore().catch(e => console.warn('Reporting sync notice:', e?.message));
 
@@ -475,6 +495,16 @@ export default function Tasks() {
       }
       
       // Notify assignee if it's someone else
+      const assignedName = users.find(u => u.uid === taskData.assignedTo)?.name || profile?.name || 'Unassigned';
+      notifyTelegramEvent({
+        category: 'task',
+        action: 'New Task Created',
+        title: taskData.title || 'New Task',
+        actor: profile?.name || profile?.email || 'Admin',
+        details: `Assigned to: ${assignedName} | Priority: ${taskData.priority || 'Medium'} | Status: ${taskData.status || 'Pending'}`,
+        priority: taskData.priority === 'Critical' ? 'p0' : taskData.priority === 'High' ? 'high' : 'normal',
+        path: `/tasks?taskId=${encodeURIComponent(docRef.id)}`,
+      });
       emitLabTaskEvent({
         title: taskData.title,
         assignee: users.find(u => u.uid === taskData.assignedTo)?.name || profile?.name,
@@ -683,6 +713,15 @@ export default function Tasks() {
       }
       
       await updateDoc(taskRef, updateData);
+      notifyTelegramEvent({
+        category: 'task',
+        action: 'Task Updated',
+        title: updateData.title || originalTask?.title || 'Task',
+        actor: profile?.name || profile?.email || 'Engineer',
+        details: `Status: ${updateData.status || originalTask?.status || 'Pending'} | Priority: ${updateData.priority || originalTask?.priority || 'Medium'}`,
+        priority: (updateData.priority || originalTask?.priority) === 'Critical' ? 'p0' : (updateData.priority || originalTask?.priority) === 'High' ? 'high' : 'normal',
+        path: `/tasks?taskId=${encodeURIComponent(editingTask.id)}`,
+      });
       if (originalTask) {
         if (originalTask.status !== updateData.status && updateData.status === 'Completed') {
           triggerConfetti();
@@ -748,6 +787,15 @@ export default function Tasks() {
         updateData.completedAt = null;
       }
       await updateDoc(doc(db, 'tasks', taskId), updateData);
+      notifyTelegramEvent({
+        category: 'task',
+        action: newStatus === 'Completed' ? 'Task Completed' : 'Task Status Changed',
+        title: taskObj.title || 'Task',
+        actor: profile?.name || profile?.email || 'Engineer',
+        details: `${taskObj.status} → ${newStatus}`,
+        priority: taskObj.priority === 'Critical' ? 'p0' : taskObj.priority === 'High' ? 'high' : 'normal',
+        path: `/tasks?taskId=${encodeURIComponent(taskId)}`,
+      });
       
       // Auto sync updated reporting summary to Firestore document /reporting/summary
       syncReportingSummaryToFirestore().catch(e => console.warn('Reporting sync notice:', e?.message));
@@ -811,6 +859,15 @@ export default function Tasks() {
          return;
       }
       await updateDoc(doc(db, 'tasks', taskId), { priority: newPriority });
+      notifyTelegramEvent({
+        category: 'task',
+        action: 'Task Priority Changed',
+        title: taskObj.title || 'Task',
+        actor: profile?.name || profile?.email || 'Engineer',
+        details: `${taskObj.priority || 'Medium'} → ${newPriority}`,
+        priority: newPriority === 'Critical' ? 'p0' : newPriority === 'High' ? 'high' : 'normal',
+        path: `/tasks?taskId=${encodeURIComponent(taskId)}`,
+      });
       
       // Log activity to Firestore
       if (profile && taskObj) {
@@ -848,6 +905,13 @@ export default function Tasks() {
       );
 
       await deleteDoc(doc(db, 'tasks', taskToDelete));
+      notifyTelegramEvent({
+        category: 'task',
+        action: 'Task Deleted',
+        title: taskObj.title || 'Task',
+        actor: profile?.name || profile?.email || 'Admin',
+        path: '/tasks',
+      });
       setTaskToDelete(null);
       toast.success('Task deleted successfully');
     } catch (error: any) {

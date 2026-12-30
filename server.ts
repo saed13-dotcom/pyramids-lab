@@ -2503,28 +2503,47 @@ async function startServer() {
     }
   });
 
-  // Telegram API Route: Notify Single Report Submission
+  const escapeTelegramHtml = (value: unknown): string =>
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  const getPublicAppUrl = (): string =>
+    (process.env.APP_URL || 'https://visible-blue-stork-25.hostingersite.com').replace(/\/+$/, '');
+
+  // Telegram API Route: Notify Single Report Submission / Update
   app.post('/api/telegram/notify-submission', async (req, res) => {
     try {
       const config = await getTelegramConfig();
-      if (!config.enabled || !config.notifyOnSingleSubmission || !config.botToken || !config.chatId) {
+      const targetChatId = config.chatId || config.channelId || '';
+      if (!config.enabled || !config.notifyOnSingleSubmission || !config.botToken || !targetChatId) {
         return res.json({ skipped: true });
       }
 
-      const { report } = req.body || {};
+      const { report, isUpdate } = req.body || {};
       if (!report) {
         return res.status(400).json({ error: 'Report data required' });
       }
 
-      const name = report.userName || report.name || 'Team Engineer';
-      const role = report.userRole || report.role || report.department || 'R&D';
-      const rating = report.rating || report.confidenceScore || '5';
-      const hours = report.hoursWorked || report.hours || '8';
-      const completed = (report.tasksCompleted || report.accomplishments || '').slice(0, 300);
-      const blockers = (report.blockers || '').trim();
-      const hasBlockers = blockers && blockers.toLowerCase() !== 'none' && !blockers.toLowerCase().includes('none') && !blockers.includes('لا توجد');
+      const name = escapeTelegramHtml(report.userName || report.name || 'Team Engineer');
+      const role = escapeTelegramHtml(report.userRole || report.role || report.department || 'R&D');
+      const rating = escapeTelegramHtml(report.rating || report.confidenceScore || '5');
+      const hours = escapeTelegramHtml(report.hoursWorked || report.hours || '8');
+      const completed = escapeTelegramHtml((report.tasksCompleted || report.accomplishments || '').slice(0, 350));
+      const rawBlockers = String(report.blockers || '').trim();
+      const hasBlockers =
+        Boolean(rawBlockers) &&
+        rawBlockers.toLowerCase() !== 'none' &&
+        !rawBlockers.toLowerCase().includes('no blocker') &&
+        !rawBlockers.includes('لا توجد') &&
+        !rawBlockers.includes('لا يوجد');
+      const blockers = escapeTelegramHtml(rawBlockers.slice(0, 300));
+      const appUrl = getPublicAppUrl();
 
-      let text = `📝 <b>New Daily Report Submitted</b>\n`;
+      let text = isUpdate
+        ? `✏️ <b>Daily Report Updated</b>\n`
+        : `📝 <b>New Daily Report Submitted</b>\n`;
       text += `👤 <b>Engineer:</b> ${name} (<i>${role}</i>)\n`;
       text += `⏱️ <b>Hours Logged:</b> ${hours} hrs | ⭐ <b>Confidence:</b> ${rating}/5\n`;
       if (completed) {
@@ -2535,23 +2554,88 @@ async function startServer() {
       } else {
         text += `✨ No blockers reported.\n`;
       }
-      text += `\n🔗 <a href="${process.env.APP_URL || 'https://ais-dev-5kv5samzm37fy76m4axmml-293764952189.europe-west2.run.app'}/reports">Review full report in Reports Hub</a>`;
+      text += `\n🔗 <a href="${appUrl}/reports">Review full report in SPX Lab</a>`;
 
-      await sendTelegramRawMessage(config.botToken, config.chatId || config.channelId || '', text, { parseMode: 'HTML' });
+      await sendTelegramRawMessage(config.botToken, targetChatId, text, { parseMode: 'HTML' });
 
       // Dispatch event to Smart Pyramids Lab Webhook if configured
       dispatchLabWebhookEvent({
-        event: 'تقرير يومي جديد',
-        title: `تقرير يومي: ${name} (${role})`,
-        details: `${hours} ساعة عمل • إنجازات: ${completed.slice(0, 100)}${hasBlockers ? ` • معوقات: ${blockers}` : ''}`,
+        event: isUpdate ? 'تعديل تقرير يومي' : 'تقرير يومي جديد',
+        title: `تقرير يومي: ${report.userName || report.name || 'Engineer'} (${report.userRole || 'R&D'})`,
+        details: `${hours} ساعة عمل • إنجازات: ${String(report.tasksCompleted || report.accomplishments || '').slice(0, 100)}${hasBlockers ? ` • معوقات: ${rawBlockers}` : ''}`,
         priority: hasBlockers ? 'high' : 'normal',
-        link: `${process.env.APP_URL || 'https://smartpyramids.com'}/reports`
+        link: `${appUrl}/reports`
       }).catch((e) => console.warn('Non-fatal lab webhook relay warning:', e));
 
       res.json({ success: true });
     } catch (err: any) {
       console.warn('Failed to send single report notification to Telegram:', err?.message || err);
       res.status(500).json({ success: false, error: err?.message || 'Error sending notification' });
+    }
+  });
+
+  // Telegram API Route: Notify Any App Update / Change (Tasks, Products, Phases, DVT QC, Report Reviews)
+  app.post('/api/telegram/notify-event', async (req, res) => {
+    try {
+      const config = await getTelegramConfig();
+      const targetChatId = config.chatId || config.channelId || '';
+      if (!config.enabled || !config.botToken || !targetChatId) {
+        return res.json({ skipped: true });
+      }
+
+      const {
+        category = 'system',
+        action = 'Updated',
+        title,
+        actor,
+        details,
+        priority = 'normal',
+        path: eventPath = '/',
+      } = req.body || {};
+
+      if (!title) {
+        return res.status(400).json({ success: false, error: 'Event title is required' });
+      }
+
+      const categoryIcons: Record<string, string> = {
+        task: '📋',
+        report: '📝',
+        product: '📦',
+        phase: '🔧',
+        qc: '🧪',
+        system: '🔔',
+      };
+      const icon = categoryIcons[String(category)] || '🔔';
+      const priorityTag =
+        priority === 'p0'
+          ? ' 🚨 <b>[P0 CRITICAL]</b>'
+          : priority === 'high'
+            ? ' ⚡ <b>[HIGH]</b>'
+            : '';
+
+      const safeAction = escapeTelegramHtml(action);
+      const safeTitle = escapeTelegramHtml(String(title).slice(0, 180));
+      const safeActor = actor ? escapeTelegramHtml(actor) : '';
+      const safeDetails = details ? escapeTelegramHtml(String(details).slice(0, 400)) : '';
+      const normalizedPath = String(eventPath || '/').startsWith('/') ? String(eventPath) : `/${eventPath}`;
+      const linkUrl = `${getPublicAppUrl()}${normalizedPath}`;
+
+      let text = `${icon} <b>${safeAction}</b>${priorityTag}\n`;
+      text += `📌 <b>${safeTitle}</b>\n`;
+      if (safeActor) {
+        text += `👤 <b>By:</b> ${safeActor}\n`;
+      }
+      if (safeDetails) {
+        text += `📝 ${safeDetails}\n`;
+      }
+      text += `\n🔗 <a href="${linkUrl}">Open in SPX Lab</a>`;
+
+      await sendTelegramRawMessage(config.botToken, targetChatId, text, { parseMode: 'HTML' });
+
+      res.json({ success: true });
+    } catch (err: any) {
+      console.warn('Failed to send app event notification to Telegram:', err?.message || err);
+      res.status(500).json({ success: false, error: err?.message || 'Error sending Telegram event' });
     }
   });
 

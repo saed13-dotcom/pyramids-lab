@@ -18,6 +18,7 @@ import toast from 'react-hot-toast';
 import { db } from '../../firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadCSVFile } from '../../utils/csvExport';
+import { notifyTelegramEvent } from '../../lib/telegramNotifier';
 import {
   DVT_TEST_CATALOG,
   PILOT_BATCH_60_UNITS,
@@ -165,6 +166,18 @@ export default function DvtPilotQcTab() {
         },
         { merge: true }
       );
+      if (patch.status && patch.status !== prev.status) {
+        const testMeta = DVT_TEST_CATALOG.find((t) => t.id === testId);
+        notifyTelegramEvent({
+          category: 'qc',
+          action: 'DVT Gate Updated',
+          title: `${testMeta?.id || testId} — ${testMeta?.name || 'DVT Test'}`,
+          actor: merged.updatedBy,
+          details: `Status: ${prev.status} → ${merged.status}${merged.measuredValue ? ` | Measured: ${merged.measuredValue}` : ''}`,
+          priority: merged.status === 'FAIL' || merged.status === 'BLOCKED' ? 'p0' : 'normal',
+          path: '/products?tab=qc',
+        });
+      }
     } catch (err: any) {
       console.error('Failed to save DVT test result:', err);
       toast.error('Failed to save test update. Check connection.');
@@ -196,6 +209,16 @@ export default function DvtPilotQcTab() {
         },
         { merge: true }
       );
+      const verdict = computePilotUnitVerdict(merged);
+      notifyTelegramEvent({
+        category: 'qc',
+        action: 'Pilot 60-Unit QC Updated',
+        title: `Unit ${unitCode} → ${verdict}`,
+        actor: merged.updatedBy,
+        details: merged.notes ? merged.notes.slice(0, 200) : `Verdict: ${verdict}`,
+        priority: verdict === 'FAIL' ? 'high' : 'normal',
+        path: '/products?tab=qc',
+      });
     } catch (err: any) {
       console.error('Failed to save pilot unit QC:', err);
       toast.error('Failed to save unit QC update.');

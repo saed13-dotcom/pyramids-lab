@@ -4,6 +4,7 @@ import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, order
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Plus, Trash2, Edit2, Package, Layers, X, CheckSquare, Clock, AlertCircle, Image as ImageIcon, Upload, Factory, ShieldCheck, Sparkles } from 'lucide-react';
 import { uploadToDrive } from '../lib/drive';
+import { notifyTelegramEvent } from '../lib/telegramNotifier';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppData } from '../contexts/AppDataContext';
 import StatusBadge from '../components/ui/StatusBadge';
@@ -238,6 +239,14 @@ export default function Products() {
       }
 
       await batch.commit();
+      notifyTelegramEvent({
+        category: 'product',
+        action: 'New Product Added',
+        title: newProduct.name || 'New Product',
+        actor: profile?.name || profile?.email || 'Admin',
+        details: `Status: ${newProduct.status || 'Active'}`,
+        path: '/products',
+      });
       setNewProduct({ name: '', description: '', status: 'Active', imageUrl: '', ownerId: '' });
       setGeneratedData(null);
       toast.success('Product and structure added successfully!');
@@ -257,6 +266,14 @@ export default function Products() {
         status: editingProduct.status,
         imageUrl: editingProduct.imageUrl || ''
       });
+      notifyTelegramEvent({
+        category: 'product',
+        action: 'Product Updated',
+        title: editingProduct.name || 'Product',
+        actor: profile?.name || profile?.email || 'Admin',
+        details: `Status: ${editingProduct.status || 'Active'}`,
+        path: '/products',
+      });
       setEditingProduct(null);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `products/${editingProduct.id}`);
@@ -266,7 +283,15 @@ export default function Products() {
   const confirmDeleteProduct = async () => {
     if (!productToDelete) return;
     try {
+      const deletedProd = products.find((p) => p.id === productToDelete);
       await deleteDoc(doc(db, 'products', productToDelete));
+      notifyTelegramEvent({
+        category: 'product',
+        action: 'Product Deleted',
+        title: deletedProd?.name || productToDelete,
+        actor: profile?.name || profile?.email || 'Admin',
+        path: '/products',
+      });
       setProductToDelete(null);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `products/${productToDelete}`);
@@ -279,6 +304,15 @@ export default function Products() {
       await addDoc(collection(db, 'phases'), {
         ...newPhase,
         order: Number(newPhase.order)
+      });
+      const phaseProd = products.find((p) => p.id === newPhase.productId);
+      notifyTelegramEvent({
+        category: 'phase',
+        action: 'New Phase Added',
+        title: `${phaseProd?.name ? `${phaseProd.name} — ` : ''}${newPhase.name}`,
+        actor: profile?.name || profile?.email || 'Admin',
+        details: `Status: ${newPhase.status || 'Pending'}`,
+        path: '/products',
       });
       setNewPhase({ productId: '', name: '', order: 0, status: 'Pending', ownerId: '', dependencyPhaseId: '' });
     } catch (error) {
@@ -296,6 +330,15 @@ export default function Products() {
         name: editingPhase.name,
         order: Number(editingPhase.order),
         status: editingPhase.status || 'Pending'
+      });
+      const phaseProd = products.find((p) => p.id === editingPhase.productId);
+      notifyTelegramEvent({
+        category: 'phase',
+        action: 'Phase Updated',
+        title: `${phaseProd?.name ? `${phaseProd.name} — ` : ''}${editingPhase.name}`,
+        actor: profile?.name || profile?.email || 'Admin',
+        details: `Status: ${editingPhase.status || 'Pending'}`,
+        path: '/products',
       });
       setEditingPhase(null);
     } catch (error) {
