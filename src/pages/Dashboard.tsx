@@ -1009,6 +1009,47 @@ export default function Dashboard() {
             </motion.section>
           )}
 
+          {/* LIVE TEAM PRESENCE STRIP (Reflects Engineer Dashboard Work Mode in Real Time) */}
+          {isTeamView && activeTeamMembers.some((m) => m.workMode || m.statusMessage) && (
+            <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs px-4 py-3 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mr-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span>Live Lab Presence</span>
+              </span>
+              {activeTeamMembers
+                .filter((m) => m.workMode || m.statusMessage)
+                .map((m) => {
+                  const mode = m.workMode || 'Available';
+                  const badgeCls =
+                    mode === 'In Lab'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : mode === 'Testing'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : mode === 'Deep Focus'
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          : 'bg-sky-50 text-[#116b96] border-sky-200';
+                  return (
+                    <div
+                      key={m.uid || m.id}
+                      title={m.statusMessage || mode}
+                      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200/80 text-xs"
+                    >
+                      <UserAvatar user={m} sizeClass="w-5 h-5" />
+                      <span className="font-bold text-slate-800">{(m.name || m.email || '').split(' ')[0]}</span>
+                      <span className={`px-1.5 py-0.2 rounded text-[10px] font-extrabold border ${badgeCls}`}>
+                        {mode === 'Testing' ? 'Lab Testing' : mode}
+                      </span>
+                      {m.statusMessage && (
+                        <span className="text-[10px] text-slate-500 max-w-[140px] truncate hidden sm:inline">
+                          — {m.statusMessage}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+            </section>
+          )}
+
           {/* TIER 2: 4 High-Signal Clickable KPI Cards */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {isTeamView ? (

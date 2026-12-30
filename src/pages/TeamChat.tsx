@@ -1710,9 +1710,27 @@ export default function TeamChat() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <p className={cn('text-xs truncate', dmUnread > 0 ? 'font-extrabold text-white' : 'font-semibold')}>
-                          {member.name || member.email}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className={cn('text-xs truncate', dmUnread > 0 ? 'font-extrabold text-white' : 'font-semibold')}>
+                            {member.name || member.email}
+                          </p>
+                          {member.workMode && (
+                            <span
+                              className={cn(
+                                'px-1.5 py-0.2 rounded text-[8px] font-extrabold uppercase shrink-0 border',
+                                member.workMode === 'In Lab'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                  : member.workMode === 'Testing'
+                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                                    : member.workMode === 'Deep Focus'
+                                      ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
+                                      : 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+                              )}
+                            >
+                              {member.workMode === 'Testing' ? 'Testing' : member.workMode}
+                            </span>
+                          )}
+                        </div>
                         {dmLast?.createdAt && (
                           <span className="text-[9px] text-slate-400 shrink-0">
                             {formatChatTime(dmLast.createdAt)}

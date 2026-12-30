@@ -537,7 +537,20 @@ export default function TeamAvailabilityFocus({ users, tasks, onRefresh, onAddMe
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      {user.workMode && (
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border whitespace-nowrap ${
+                          user.workMode === 'In Lab'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : user.workMode === 'Testing'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : user.workMode === 'Deep Focus'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : 'bg-sky-50 text-[#116b96] border-sky-200'
+                        }`}>
+                          {user.workMode === 'Testing' ? 'Lab Testing' : user.workMode}
+                        </span>
+                      )}
                       <span className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold border ${statusConfig.bg} ${statusConfig.border} ${statusConfig.text}`}>
                         {statusConfig.icon}
                         <span className="whitespace-nowrap">{userStatus}</span>
