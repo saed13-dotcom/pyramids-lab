@@ -9,12 +9,22 @@ export interface ThreadLastMessage {
   createdBy: string;
 }
 
+export interface ChatReplyNeededItem {
+  id: string;
+  threadId: string;
+  createdBy: string;
+  createdAt: string;
+  text: string;
+  reason: 'dm' | 'mention' | 'unread';
+}
+
 interface RawMsgSummary {
   id: string;
   threadId: string;
   createdBy: string;
   createdAt: string;
   text: string;
+  mentions: string[];
 }
 
 const READ_EVENT = 'spx-chat-read-updated';
@@ -108,6 +118,7 @@ export function useChatUnread(myUid?: string | null) {
               createdBy: String(data.createdBy || ''),
               createdAt: String(data.createdAt || ''),
               text: String(data.text || ''),
+              mentions: Array.isArray(data.mentions) ? data.mentions.map(String) : [],
             });
           }
         });
@@ -121,13 +132,20 @@ export function useChatUnread(myUid?: string | null) {
     return () => unsub();
   }, [myUid]);
 
-  const { unreadByThread, totalUnread, lastMessageByThread } = useMemo(() => {
+  const { unreadByThread, totalUnread, lastMessageByThread, messagesNeedingReply } = useMemo(() => {
     const unread: Record<string, number> = {};
     const lastByThread: Record<string, ThreadLastMessage> = {};
+    const replyNeeded: ChatReplyNeededItem[] = [];
+    const seenReplyThreads = new Set<string>();
     let total = 0;
 
     if (!myUid) {
-      return { unreadByThread: unread, totalUnread: 0, lastMessageByThread: lastByThread };
+      return {
+        unreadByThread: unread,
+        totalUnread: 0,
+        lastMessageByThread: lastByThread,
+        messagesNeedingReply: replyNeeded,
+      };
     }
 
     for (const msg of recentMessages) {
@@ -161,9 +179,47 @@ export function useChatUnread(myUid?: string | null) {
         unread[msg.threadId] = (unread[msg.threadId] || 0) + 1;
         total += 1;
       }
+
+      const isDm = isDmThreadId(msg.threadId);
+      const isDirectMention =
+        msg.mentions.includes(myUid) ||
+        msg.mentions.includes('everyone') ||
+        /@everyone\b/i.test(msg.text);
+
+      // Flag unread DMs, or DMs whose latest message is from the other person, or unread @mentions in Lab Feed
+      const isLatestInDmFromOther =
+        isDm &&
+        lastByThread[msg.threadId]?.createdBy === msg.createdBy &&
+        lastByThread[msg.threadId]?.createdAt === msg.createdAt;
+
+      if (isDm && (isUnread || isLatestInDmFromOther) && !seenReplyThreads.has(msg.threadId)) {
+        seenReplyThreads.add(msg.threadId);
+        replyNeeded.push({
+          id: msg.id,
+          threadId: msg.threadId,
+          createdBy: msg.createdBy,
+          createdAt: msg.createdAt,
+          text: msg.text || 'Attachment / Voice note',
+          reason: 'dm',
+        });
+      } else if (!isDm && isUnread && isDirectMention && replyNeeded.length < 8) {
+        replyNeeded.push({
+          id: msg.id,
+          threadId: msg.threadId,
+          createdBy: msg.createdBy,
+          createdAt: msg.createdAt,
+          text: msg.text || 'Mentioned you in Lab Feed',
+          reason: 'mention',
+        });
+      }
     }
 
-    return { unreadByThread: unread, totalUnread: total, lastMessageByThread: lastByThread };
+    return {
+      unreadByThread: unread,
+      totalUnread: total,
+      lastMessageByThread: lastByThread,
+      messagesNeedingReply: replyNeeded.slice(0, 8),
+    };
   }, [recentMessages, lastReadMap, myUid]);
 
   const markThreadRead = useCallback(
@@ -178,6 +234,7 @@ export function useChatUnread(myUid?: string | null) {
     unreadByThread,
     totalUnread,
     lastMessageByThread,
+    messagesNeedingReply,
     markThreadRead,
   };
 }

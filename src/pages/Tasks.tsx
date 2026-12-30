@@ -82,7 +82,7 @@ export default function Tasks() {
 
   const canEditTask = (task: any): boolean => {
     if (!task) return false;
-    return isAdmin || profileMatchesUid(task.assignedTo) || profileMatchesUid(task.createdBy);
+    return isAdmin || profileMatchesUid(task.assignedTo);
   };
   const [activityLogs, setActivityLogs] = useState<any[]>([]);
   const { isDriveConnected: driveConnected, isCentralized } = useDriveStatus();
@@ -349,7 +349,13 @@ export default function Tasks() {
   const searchTerm = searchParams.get('q') || '';
   const filterStatus = searchParams.get('status') || '';
   const filterPriority = searchParams.get('priority') || '';
-  const filterAssignee = searchParams.get('assignee') || 'all';
+  // Engineers default to seeing ONLY their own tasks; Admins default to All Board.
+  const rawAssigneeParam = searchParams.get('assignee');
+  const filterAssignee = rawAssigneeParam
+    ? rawAssigneeParam
+    : isAdmin
+      ? 'all'
+      : profile?.uid || 'all';
   const filterPhase = searchParams.get('phase') || '';
   const filterProduct = searchParams.get('product') || '';
   const sortBy = searchParams.get('sortBy') || 'dueDate';
@@ -1274,27 +1280,53 @@ export default function Tasks() {
         {/* Quick Tabs Row */}
         <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-slate-100">
           <div className="flex flex-wrap gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            <button
-              onClick={() => updateFilters({ assignee: '', status: '', priority: '' })}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                !filterStatus && !filterPriority && filterAssignee === 'all'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              All Board
-            </button>
-            
-            <button
-              onClick={() => updateFilters({ assignee: profile?.uid || '', status: '', priority: '' })}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                profile?.uid && profileMatchesUid(filterAssignee) && !filterStatus && !filterPriority
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              My Tasks
-            </button>
+            {isAdmin ? (
+              <>
+                <button
+                  onClick={() => updateFilters({ assignee: 'all', status: '', priority: '' })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                    !filterStatus && !filterPriority && filterAssignee === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  All Board
+                </button>
+                <button
+                  onClick={() => updateFilters({ assignee: profile?.uid || '', status: '', priority: '' })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                    profile?.uid && profileMatchesUid(filterAssignee) && !filterStatus && !filterPriority
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  My Tasks
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => updateFilters({ assignee: profile?.uid || '', status: '', priority: '' })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                    profile?.uid && profileMatchesUid(filterAssignee)
+                      ? 'bg-[#070D19] text-white border-[#070D19]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  My Tasks
+                </button>
+                <button
+                  onClick={() => updateFilters({ assignee: 'all', status: '', priority: '' })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                    filterAssignee === 'all'
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  View Team Tasks (Read-Only)
+                </button>
+              </>
+            )}
 
             <span className="w-px h-4 bg-slate-200 self-center mx-1" />
 
@@ -1736,9 +1768,7 @@ export default function Tasks() {
                 <ul className="divide-y divide-slate-100">
                   <AnimatePresence>
                   {section.tasks.map((task, taskIndex) => {
-                    const isAssignee = profileMatchesUid(task.assignedTo);
-                    const isCreator = profileMatchesUid(task.createdBy);
-                    const canEdit = isAdmin || isAssignee || isCreator;
+                    const canEdit = canEditTask(task);
 
                       return (
                         <motion.li 
@@ -1797,6 +1827,11 @@ export default function Tasks() {
                                     <h4 className={`text-sm font-semibold tracking-tight font-display pr-2 transition-all duration-300 ${
                                       task.status === 'Completed' ? 'text-slate-400 line-through decoration-emerald-500/40' : 'text-slate-900'
                                     }`}>{task.title}</h4>
+                                    {!canEdit && (
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
+                                        Read-Only
+                                      </span>
+                                    )}
                                     
                                     {canEdit ? (
                                       <select
@@ -1917,7 +1952,7 @@ export default function Tasks() {
                                   <Edit2 className="w-4 h-4" />
                                 </button>
                               )}
-                              {(isAdmin || isAssignee || isCreator) && (
+                              {canEdit && (
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -2521,8 +2556,7 @@ function KanbanTask({
 
   const { profile, isAdmin } = useAuth();
   const isAssignee = Boolean(profile && (task.assignedTo === profile.uid || (profile.legacyUid && task.assignedTo === profile.legacyUid)));
-  const isCreator = Boolean(profile && (task.createdBy === profile.uid || (profile.legacyUid && task.createdBy === profile.legacyUid)));
-  const canEdit = isAdmin || isAssignee || isCreator;
+  const canEdit = isAdmin || isAssignee;
 
   const phase = phases.find(p => p.id === task.phaseId);
   const product = products.find(p => p.id === phase?.productId);

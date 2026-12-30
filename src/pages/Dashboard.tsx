@@ -71,6 +71,7 @@ const ActivityLog = lazy(() => import('../components/ActivityLog'));
 const TeamAvailabilityFocus = lazy(() => import('../components/TeamAvailabilityFocus'));
 const DashboardTrendsPanel = lazy(() => import('../components/dashboard/DashboardTrendsPanel'));
 const ProjectCalendar = lazy(() => import('../components/ProjectCalendar'));
+const EngineerPersonalDashboard = lazy(() => import('../components/dashboard/EngineerPersonalDashboard'));
 
 const NONE_BLOCKER_TOKENS = new Set([
   'none',
@@ -679,6 +680,19 @@ export default function Dashboard() {
 
   if (loading) return <DashboardSkeleton />;
 
+  // Non-admin engineers always land on their tailored Personal Performance Dashboard.
+  // Admins land on the full Executive Team Dashboard and can toggle to Personal View anytime.
+  if (!isAdmin || viewMode === 'personal') {
+    return (
+      <Suspense fallback={<DashboardSkeleton />}>
+        <EngineerPersonalDashboard
+          showAdminToggle={isAdmin}
+          onSwitchToTeamView={() => setViewMode('team')}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <motion.div
       variants={container}
@@ -714,11 +728,7 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={() => setViewMode('personal')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  viewMode === 'personal'
-                    ? 'bg-white shadow-xs text-slate-900 border border-slate-200/60'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer text-slate-500 hover:text-slate-700"
               >
                 My View
               </button>

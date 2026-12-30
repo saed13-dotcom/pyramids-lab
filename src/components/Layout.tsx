@@ -363,8 +363,8 @@ export default function Layout() {
 
     const operationsAndTeam = [
       ...((isAdmin || isHardware) ? [{ name: 'Inventory & Stock', path: '/inventory', icon: Database }] : []),
-      { name: 'Files & Drive', path: '/files', icon: Folder },
-      { name: 'Team & Compliance', path: '/team', icon: Users },
+      { name: isAdmin ? 'Files & Drive' : 'Files & Documents', path: '/files', icon: Folder },
+      ...(isAdmin ? [{ name: 'Team & Compliance', path: '/team', icon: Users }] : []),
     ];
 
     const renderNavSection = (title: string, sectionItems: typeof coreEngineering) => {
@@ -539,10 +539,22 @@ export default function Layout() {
 
   const getPageTitle = () => {
     const path = location.pathname;
-    if (path === '/') return { title: 'Executive Dashboard', subtitle: 'Overview of products, phases, team activity, and metrics' };
-    if (path === '/tasks') return { title: 'Task & Workflow Board', subtitle: 'Manage sprints, backlogs, deliverables, and Kanban status' };
+    if (path === '/') {
+      return isAdmin
+        ? { title: 'Executive Dashboard', subtitle: 'Overview of products, phases, team activity, and metrics' }
+        : { title: 'My Engineering Dashboard', subtitle: 'My tasks, ratings, attendance, team rank & pending messages' };
+    }
+    if (path === '/tasks') {
+      return isAdmin
+        ? { title: 'Task & Workflow Board', subtitle: 'Manage sprints, backlogs, deliverables, and Kanban status' }
+        : { title: 'My Tasks', subtitle: 'Your assigned tasks with read-only access to team board' };
+    }
     if (path === '/activity-log') return { title: 'System Activity Log', subtitle: 'Audit trail and real-time operations history' };
-    if (path === '/reports') return { title: 'Daily & Weekly Reports', subtitle: 'Daily logs, weekly progress, deliverables, and AI audits' };
+    if (path === '/reports') {
+      return isAdmin
+        ? { title: 'Daily Engineering Reports', subtitle: 'All team daily logs, reviews, ratings & blockers' }
+        : { title: 'My Daily Reports', subtitle: 'Submit daily logs and view manager feedback on your reports' };
+    }
     if (path === '/team') return { title: 'Team Hub & Availability', subtitle: 'Member capacity, roles, and real-time availability' };
     if (path === '/products') return { title: 'Products, Production & QC', subtitle: 'Product catalog, PCB fabrication pipeline, BOM readiness, and DVT QC gates' };
     if (path === '/inventory') return { title: 'Lab Stock — Inventory & BOM', subtitle: 'Drawer locations, supplier bills, and board assembly pick lists' };

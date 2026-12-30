@@ -59,6 +59,7 @@ import { useFileUpload } from '../hooks/useFileUpload';
 import {
   buildAllReportEmployees,
   isDeletedEmployee,
+  matchesUserRecord,
   resolveReportAuthorName,
 } from '../utils/userHelpers';
 import { downloadCSVFile } from '../utils/csvExport';
@@ -234,6 +235,27 @@ export default function Reports() {
     setActiveTab(resolveReportsTab(searchParams.get('tab')));
   }, [searchParams]);
 
+  // Allow deep-linking from Engineer Dashboard "Submit Missing Report" directly into the composer
+  useEffect(() => {
+    if (searchParams.get('openComposer') !== '1') return;
+    const prefillDate = searchParams.get('date');
+    setEditingReportId(null);
+    setNewReport({
+      ...makeEmptyReport(),
+      ...(prefillDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate) ? { date: prefillDate } : {}),
+    });
+    setIsComposerOpen(true);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('openComposer');
+        next.delete('date');
+        return next;
+      },
+      { replace: true }
+    );
+  }, [searchParams, setSearchParams]);
+
   useEffect(() => {
     if (!profile?.uid) return;
     const qThreads = query(
@@ -277,14 +299,27 @@ export default function Reports() {
     filterBlockersOnly,
   ]);
 
-  const userRole = (profile as any)?.role || '';
-  const isReportManager =
-    isAdmin ||
-    userRole === 'admin' ||
-    userRole === 'manager' ||
-    userRole === 'hardware_lead' ||
-    userRole === 'lead' ||
-    userRole === 'Admin';
+  // Admin has full manager review permissions; engineers view & manage only their own reports.
+  const isReportManager = isAdmin;
+
+  const myUserRecord = useMemo(() => {
+    if (!profile) return null;
+    return (
+      users.find(
+        (u: any) =>
+          matchesUserRecord(u, profile.uid) ||
+          (profile.email && matchesUserRecord(u, profile.email))
+      ) || profile
+    );
+  }, [users, profile]);
+
+  const isMyReport = (report: any): boolean => {
+    if (!profile || !report) return false;
+    const rUid = report.uid || report.userId;
+    if (!rUid) return false;
+    if (rUid === profile.uid || (profile.legacyUid && rUid === profile.legacyUid)) return true;
+    return matchesUserRecord(myUserRecord, rUid);
+  };
 
   const productTrackOptions = useMemo(() => {
     const activeNames = (products || [])
@@ -316,16 +351,39 @@ export default function Reports() {
   const todayKey = useMemo(() => format(new Date(), 'yyyy-MM-dd'), []);
   const sevenDaysAgoKey = useMemo(() => format(subDays(new Date(), 6), 'yyyy-MM-dd'), []);
 
-  const { blockersCount, missingTodayUsers, myReportsCount, submittedTodayCount, pendingReviewCount } = useMemo(() => {
+  const {
+    blockersCount,
+    missingTodayUsers,
+    myReportsCount,
+    submittedTodayCount,
+    pendingReviewCount,
+    myAvgRating,
+    myApprovedCount,
+    myNeedsRevisionCount,
+  } = useMemo(() => {
     let bCount = 0;
     let mineCount = 0;
     let pendingCount = 0;
+    let myScoreSum = 0;
+    let myScoreCount = 0;
+    let myApproved = 0;
+    let myNeedsRev = 0;
     const submittedTodayIds = new Set<string>();
 
-    for (const r of reports) {
+    const visiblePool = isAdmin ? reports : reports.filter((r) => isMyReport(r));
+
+    for (const r of visiblePool) {
       if (hasRealBlocker(r?.blockers)) bCount += 1;
-      if (r?.uid === profile?.uid) mineCount += 1;
       if ((r?.reviewStatus || 'Pending') === 'Pending') pendingCount += 1;
+      if (isMyReport(r)) {
+        mineCount += 1;
+        if (r?.reviewStatus === 'Approved') myApproved += 1;
+        if (r?.reviewStatus === 'Needs Revision') myNeedsRev += 1;
+        if (r?.managerScore !== undefined && r?.managerScore !== null && Number(r.managerScore) > 0) {
+          myScoreSum += Number(r.managerScore);
+          myScoreCount += 1;
+        }
+      }
       const rDate = r?.date
         ? String(r.date).slice(0, 10)
         : r?.createdAt
@@ -336,16 +394,18 @@ export default function Reports() {
       }
     }
 
-    const missing = (users || []).filter((u: any) => {
-      if (!u || u.isBlocked) return false;
-      if (String(u.role || '').toLowerCase() === 'admin') return false;
-      const email = typeof u.email === 'string' ? u.email.trim().toLowerCase() : '';
-      if (email === 'design@smartpyramids.lab') return false;
-      const ids = [u.uid, u.id, u.legacyUid, ...(Array.isArray(u.aliasIds) ? u.aliasIds : [])]
-        .filter((v): v is string => Boolean(v))
-        .map(String);
-      return ids.length > 0 && !ids.some((id) => submittedTodayIds.has(id));
-    });
+    const missing = isAdmin
+      ? (users || []).filter((u: any) => {
+          if (!u || u.isBlocked) return false;
+          if (String(u.role || '').toLowerCase() === 'admin') return false;
+          const email = typeof u.email === 'string' ? u.email.trim().toLowerCase() : '';
+          if (email === 'design@smartpyramids.lab') return false;
+          const ids = [u.uid, u.id, u.legacyUid, ...(Array.isArray(u.aliasIds) ? u.aliasIds : [])]
+            .filter((v): v is string => Boolean(v))
+            .map(String);
+          return ids.length > 0 && !ids.some((id) => submittedTodayIds.has(id));
+        })
+      : [];
 
     return {
       blockersCount: bCount,
@@ -353,8 +413,11 @@ export default function Reports() {
       myReportsCount: mineCount,
       submittedTodayCount: submittedTodayIds.size,
       pendingReviewCount: pendingCount,
+      myAvgRating: myScoreCount > 0 ? (myScoreSum / myScoreCount).toFixed(1) : '—',
+      myApprovedCount: myApproved,
+      myNeedsRevisionCount: myNeedsRev,
     };
-  }, [reports, users, todayKey, profile?.uid]);
+  }, [reports, users, todayKey, profile, myUserRecord, isAdmin]);
 
   const filteredReports = useMemo(() => {
     const selectedEmp = filterUser
@@ -368,8 +431,13 @@ export default function Reports() {
     const selectedEmpIds = selectedEmp?.aliasIds || (filterUser ? [filterUser] : []);
 
     return reports.filter((report) => {
-      if (scopeFilter === 'mine' && report.uid !== profile?.uid) return false;
-      if (filterUser && !selectedEmpIds.includes(report.uid)) return false;
+      // Non-admin engineers strictly see ONLY their own reports
+      if (!isAdmin) {
+        if (!isMyReport(report)) return false;
+      } else {
+        if (scopeFilter === 'mine' && !isMyReport(report)) return false;
+        if (filterUser && !selectedEmpIds.includes(report.uid)) return false;
+      }
       if (filterProduct && !getReportProducts(report).includes(filterProduct)) return false;
       if (filterStartDate && String(report.date || '') < filterStartDate) return false;
       if (filterEndDate && String(report.date || '') > filterEndDate) return false;
@@ -819,6 +887,7 @@ export default function Reports() {
       </header>
 
       {/* 4-Card Clickable Summary KPI Strip */}
+      {isAdmin ? (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
         <button
           type="button"
@@ -912,6 +981,74 @@ export default function Reports() {
           </div>
         </button>
       </div>
+      ) : (
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <div className="rounded-2xl p-3.5 border bg-white border-slate-200/80 shadow-2xs flex items-center gap-3">
+          <span className="w-9 h-9 rounded-xl bg-[#070D19] text-[#5CC2F2] flex items-center justify-center font-extrabold text-sm shrink-0">
+            {myReportsCount}
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 truncate">My Reports</div>
+            <div className="text-[10px] text-slate-400 truncate">Private personal logs</div>
+          </div>
+        </div>
+        <div className="rounded-2xl p-3.5 border bg-white border-slate-200/80 shadow-2xs flex items-center gap-3">
+          <span className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 flex items-center justify-center font-extrabold text-xs shrink-0">
+            {myAvgRating}★
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 truncate">Avg Rating</div>
+            <div className="text-[10px] text-slate-400 truncate">Manager evaluation</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => updateFilter('status', filterStatus === 'Approved' ? '' : 'Approved')}
+          className={cn(
+            'text-left rounded-2xl p-3.5 border flex items-center gap-3 transition-all cursor-pointer',
+            filterStatus === 'Approved'
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+              : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-2xs'
+          )}
+        >
+          <span className={cn(
+            'w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0',
+            filterStatus === 'Approved' ? 'bg-white/20 text-white' : 'bg-emerald-500/15 text-emerald-600'
+          )}>
+            {myApprovedCount}
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider truncate">Approved</div>
+            <div className={cn('text-[10px] truncate', filterStatus === 'Approved' ? 'text-emerald-100' : 'text-slate-400')}>
+              Verified by manager
+            </div>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => updateFilter('status', filterStatus === 'Needs Revision' ? '' : 'Needs Revision')}
+          className={cn(
+            'text-left rounded-2xl p-3.5 border flex items-center gap-3 transition-all cursor-pointer',
+            filterStatus === 'Needs Revision'
+              ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+              : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-2xs'
+          )}
+        >
+          <span className={cn(
+            'w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0',
+            filterStatus === 'Needs Revision' ? 'bg-white/20 text-white' : 'bg-rose-500/15 text-rose-600'
+          )}>
+            {myNeedsRevisionCount}
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider truncate">Needs Revision</div>
+            <div className={cn('text-[10px] truncate', filterStatus === 'Needs Revision' ? 'text-rose-100' : 'text-slate-400')}>
+              Check manager notes
+            </div>
+          </div>
+        </button>
+      </div>
+      )}
 
       {/* FULL-WIDTH REPORTS FEED */}
       {activeTab === 'daily' && (
@@ -942,32 +1079,39 @@ export default function Reports() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200/70">
-                  <button
-                    type="button"
-                    onClick={() => setScopeFilter('all')}
-                    className={cn(
-                      'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
-                      scopeFilter === 'all'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    )}
-                  >
-                    All Team ({reports.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScopeFilter('mine')}
-                    className={cn(
-                      'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
-                      scopeFilter === 'mine'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    )}
-                  >
-                    My Reports ({myReportsCount})
-                  </button>
-                </div>
+                {isAdmin ? (
+                  <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200/70">
+                    <button
+                      type="button"
+                      onClick={() => setScopeFilter('all')}
+                      className={cn(
+                        'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                        scopeFilter === 'all'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      )}
+                    >
+                      All Team ({reports.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScopeFilter('mine')}
+                      className={cn(
+                        'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                        scopeFilter === 'mine'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      )}
+                    >
+                      My Reports ({myReportsCount})
+                    </button>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">
+                    <Shield className="w-3.5 h-3.5 text-[#2098D0]" />
+                    <span>My Personal Reports ({myReportsCount})</span>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -1059,10 +1203,12 @@ export default function Reports() {
 
               <div
                 className={cn(
-                  'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-slate-100',
+                  'grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100',
+                  isAdmin ? 'lg:grid-cols-5' : 'lg:grid-cols-4',
                   !isMobileFilterExpanded && 'hidden md:grid'
                 )}
               >
+                {isAdmin && (
                 <select
                   value={filterUser}
                   onChange={(e) => updateFilter('user', e.target.value)}
@@ -1076,6 +1222,7 @@ export default function Reports() {
                     </option>
                   ))}
                 </select>
+                )}
 
                 <select
                   value={filterProduct}

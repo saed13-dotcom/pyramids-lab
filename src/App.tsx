@@ -232,7 +232,7 @@ function AppRoutes() {
         <Route
           path="team"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute requireAdmin>
               <Team />
             </ProtectedRoute>
           }
