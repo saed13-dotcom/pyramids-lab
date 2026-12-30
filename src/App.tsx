@@ -14,7 +14,6 @@ const Reports = lazy(() => import('./pages/Reports'));
 const Team = lazy(() => import('./pages/Team'));
 const Files = lazy(() => import('./pages/Files'));
 const TeamChat = lazy(() => import('./pages/TeamChat'));
-const Assistant = lazy(() => import('./pages/Assistant'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const GtmRemovedRedirect = () => <Navigate to="/products?tab=production" replace />;
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
@@ -240,11 +239,7 @@ function AppRoutes() {
         />
         <Route
           path="performance-analytics"
-          element={
-            <ProtectedRoute requireAdmin>
-              <Navigate to="/assistant?tab=performance" replace />
-            </ProtectedRoute>
-          }
+          element={<Navigate to="/" replace />}
         />
         <Route
           path="inventory"
@@ -269,7 +264,7 @@ function AppRoutes() {
         <Route path="weekly-progress" element={<Navigate to="/reports" replace />} />
         <Route path="product-stages" element={<Navigate to="/products" replace />} />
         <Route path="activity-log" element={<Navigate to="/" replace />} />
-        <Route path="assistant" element={<Assistant />} />
+        <Route path="assistant" element={<Navigate to="/" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

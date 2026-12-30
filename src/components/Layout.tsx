@@ -548,11 +548,6 @@ export default function Layout() {
     if (path === '/inventory') return { title: 'Lab Stock — Inventory & BOM', subtitle: 'Drawer locations, supplier bills, and board assembly pick lists' };
     if (path === '/files') return { title: 'Files & Documentation', subtitle: 'Workspace uploads and Admin Google Drive Hub' };
     if (path === '/chat') return { title: 'SPX Team Chat', subtitle: 'Lab Feed, Direct Messages, @Mentions & P0 Blockers' };
-    if (path === '/assistant') {
-      return isAdmin
-        ? { title: 'AI Copilot & Performance', subtitle: 'Diagnostics, report auditing, and team analytics' }
-        : { title: 'AI Copilot Assistant', subtitle: 'Diagnostics and engineering planning' };
-    }
     return { title: 'Smart Pyramids Lab', subtitle: 'Workspace' };
   };
 
@@ -679,16 +674,6 @@ export default function Layout() {
             <div className="text-[11px] text-slate-500 font-medium px-2.5 py-1 rounded-lg bg-slate-100/70 border border-slate-200/50">
               {headerDateLabel}
             </div>
-
-            <button
-              type="button"
-              onClick={() => navigate('/assistant')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0B1220] hover:bg-slate-800 text-white border border-slate-700 transition-colors cursor-pointer"
-              title="Open AI Copilot"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#5CC2F2]" />
-              <span>AI Copilot</span>
-            </button>
 
             {isAdmin && (
               <>
