@@ -34,6 +34,8 @@ import { CSS } from '@dnd-kit/utilities';
 import ReactMarkdown from 'react-markdown';
 import { emitLabTaskEvent } from '../services/labWebhookService';
 import { notifyTelegramEvent } from '../lib/telegramNotifier';
+import TaskQuickAddBar from '../components/tasks/TaskQuickAddBar';
+import TaskDetailDrawer from '../components/tasks/TaskDetailDrawer';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -145,6 +147,8 @@ export default function Tasks() {
   const [fileUploads, setFileUploads] = useState<Record<string, { progress: number, status: 'uploading' | 'success' | 'error', error?: string }>>({});
 
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const [groupBy, setGroupBy] = useState<'phase' | 'product' | 'assignee' | 'status'>('phase');
+  const [kpiFilter, setKpiFilter] = useState<'' | 'overdue' | 'dueToday' | 'blocked' | 'inProgress' | 'completed'>('');
   const [taskSummary, setTaskSummary] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
@@ -212,16 +216,26 @@ export default function Tasks() {
     let overdue = 0;
     let dueToday = 0;
     let upcoming = 0;
+    let blocked = 0;
+    let inProgress = 0;
+    let completed = 0;
 
     tasks.forEach(t => {
-      if (t.status !== 'Completed' && t.dueDate) {
-        if (t.dueDate < todayStr) overdue++;
-        else if (t.dueDate === todayStr) dueToday++;
-        else upcoming++;
+      const st = t.status || 'Pending';
+      if (st === 'Completed') {
+        completed++;
+      } else {
+        if (st === 'Blocked') blocked++;
+        if (st === 'In Progress') inProgress++;
+        if (t.dueDate) {
+          if (t.dueDate < todayStr) overdue++;
+          else if (t.dueDate === todayStr) dueToday++;
+          else upcoming++;
+        }
       }
     });
 
-    return { overdue, dueToday, upcoming, totalPending: overdue + dueToday + upcoming };
+    return { overdue, dueToday, upcoming, blocked, inProgress, completed, totalPending: tasks.length - completed };
   }, [tasks]);
 
   const [taskComments, setTaskComments] = useState<any[]>([]);
@@ -316,7 +330,7 @@ export default function Tasks() {
       }
 
       // Check if overId is a valid status
-      const targetStatus = ['Pending', 'In Progress', 'Completed'].includes(overId as string) 
+      const targetStatus = ['Pending', 'In Progress', 'Blocked', 'Completed'].includes(overId as string) 
         ? overId 
         : over.data.current?.status;
       
@@ -961,6 +975,7 @@ export default function Tasks() {
 
   // Filter tasks
   const filteredTasks = useMemo(() => {
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
     const selectedAssigneeUser =
       filterAssignee && filterAssignee !== 'all'
         ? users.find(u => matchesUserRecord(u, filterAssignee))
@@ -969,7 +984,8 @@ export default function Tasks() {
     return tasks.filter(task => {
       const assignedUser = users.find(u => matchesUserRecord(u, task.assignedTo));
       const phase = phases.find(p => p.id === task.phaseId);
-      const product = phase ? products.find(pr => pr.id === phase.productId) : null;
+      const effectiveProductId = phase?.productId || task.productId;
+      const product = effectiveProductId ? products.find(pr => pr.id === effectiveProductId) : null;
       
       const searchString = [
         task.title,
@@ -992,11 +1008,19 @@ export default function Tasks() {
             ? matchesUserRecord(selectedAssigneeUser, task.assignedTo)
             : task.assignedTo === filterAssignee;
       const matchesPhase = filterPhase ? task.phaseId === filterPhase : true;
-      const matchesProduct = filterProduct ? phase?.productId === filterProduct : true;
+      const matchesProduct = filterProduct ? effectiveProductId === filterProduct : true;
+
+      const st = task.status || 'Pending';
+      let matchesKpi = true;
+      if (kpiFilter === 'overdue') matchesKpi = st !== 'Completed' && Boolean(task.dueDate) && task.dueDate < todayStr;
+      else if (kpiFilter === 'dueToday') matchesKpi = st !== 'Completed' && task.dueDate === todayStr;
+      else if (kpiFilter === 'blocked') matchesKpi = st === 'Blocked';
+      else if (kpiFilter === 'inProgress') matchesKpi = st === 'In Progress';
+      else if (kpiFilter === 'completed') matchesKpi = st === 'Completed';
       
-      return matchesSearch && matchesStatus && matchesPriority && matchesAssignee && matchesPhase && matchesProduct;
+      return matchesSearch && matchesStatus && matchesPriority && matchesAssignee && matchesPhase && matchesProduct && matchesKpi;
     });
-  }, [tasks, searchTerm, filterStatus, filterPriority, filterAssignee, filterPhase, filterProduct, users, phases, products]);
+  }, [tasks, searchTerm, filterStatus, filterPriority, filterAssignee, filterPhase, filterProduct, kpiFilter, users, phases, products]);
 
   const sortedTasks = useMemo(() => {
     const sorted = [...filteredTasks];
@@ -1048,6 +1072,56 @@ export default function Tasks() {
   }, [sortedTasks]);
 
   const taskPhaseSections = useMemo(() => {
+    if (groupBy === 'product') {
+      const map = new Map<string, { id: string; productName: string; phaseName: string; tasks: any[] }>();
+      sortedTasks.forEach((task) => {
+        const phase = phases.find(p => p.id === task.phaseId);
+        const prodId = phase?.productId || task.productId || '__general__';
+        const prod = products.find(p => p.id === prodId);
+        const key = prod ? prod.id : '__general__';
+        if (!map.has(key)) {
+          map.set(key, {
+            id: key,
+            productName: 'Product',
+            phaseName: prod?.name || 'General / Unlinked',
+            tasks: [],
+          });
+        }
+        map.get(key)!.tasks.push(task);
+      });
+      return Array.from(map.values());
+    }
+
+    if (groupBy === 'assignee') {
+      const map = new Map<string, { id: string; productName: string; phaseName: string; tasks: any[] }>();
+      sortedTasks.forEach((task) => {
+        const u = users.find(usr => matchesUserRecord(usr, task.assignedTo));
+        const key = u ? (u.uid || u.id) : '__unassigned__';
+        if (!map.has(key)) {
+          map.set(key, {
+            id: key,
+            productName: u?.role || 'Engineer',
+            phaseName: u?.name || 'Unassigned',
+            tasks: [],
+          });
+        }
+        map.get(key)!.tasks.push(task);
+      });
+      return Array.from(map.values());
+    }
+
+    if (groupBy === 'status') {
+      const order = ['Blocked', 'In Progress', 'Pending', 'Completed'];
+      return order
+        .map((st) => ({
+          id: `status_${st}`,
+          productName: 'Status',
+          phaseName: st,
+          tasks: sortedTasks.filter(t => (t.status || 'Pending') === st),
+        }))
+        .filter((s) => s.tasks.length > 0);
+    }
+
     const knownPhaseIds = new Set(phases.map(p => p.id));
     const sections: Array<{ id: string; productName: string; phaseName: string; tasks: any[] }> = [];
 
@@ -1074,7 +1148,19 @@ export default function Tasks() {
     }
 
     return sections;
-  }, [phases, products, groupedTasks, sortedTasks]);
+  }, [groupBy, phases, products, users, groupedTasks, sortedTasks]);
+
+  const activeProductsForTabs = useMemo(() => {
+    const active = products.filter(p => (p.status || 'Active') === 'Active');
+    return active.map(prod => {
+      const prodPhaseIds = new Set(phases.filter(ph => ph.productId === prod.id).map(ph => ph.id));
+      const openCount = tasks.filter(t => {
+        const belongs = t.productId === prod.id || (t.phaseId && prodPhaseIds.has(t.phaseId));
+        return belongs && (t.status || 'Pending') !== 'Completed';
+      }).length;
+      return { ...prod, openCount };
+    });
+  }, [products, phases, tasks]);
 
   return (
     <motion.div 
@@ -1144,49 +1230,103 @@ export default function Tasks() {
           </div>
         </div>
 
-        {/* Real-time Deadline Counters */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/10 text-xs">
-          <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-red-500/20 text-red-400 flex items-center justify-center font-bold text-sm shrink-0">
-              {deadlineMetrics.overdue}
-            </div>
-            <div>
-              <div className="text-[11px] font-semibold text-red-300 uppercase tracking-wider">Overdue Tasks</div>
-              <div className="text-[11px] text-slate-400">Past deadline</div>
-            </div>
-          </div>
-
-          <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold text-sm shrink-0">
-              {deadlineMetrics.dueToday}
-            </div>
-            <div>
-              <div className="text-[11px] font-semibold text-amber-300 uppercase tracking-wider">Due Today</div>
-              <div className="text-[11px] text-slate-400">Action required</div>
-            </div>
-          </div>
-
-          <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-sm shrink-0">
-              {deadlineMetrics.upcoming}
-            </div>
-            <div>
-              <div className="text-[11px] font-semibold text-indigo-300 uppercase tracking-wider">Upcoming</div>
-              <div className="text-[11px] text-slate-400">Next 7 days</div>
-            </div>
-          </div>
-
-          <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-sm shrink-0">
-              {deadlineMetrics.totalPending}
-            </div>
-            <div>
-              <div className="text-[11px] font-semibold text-emerald-300 uppercase tracking-wider">Total Active</div>
-              <div className="text-[11px] text-slate-400">Tracked in Firestore</div>
-            </div>
-          </div>
+        {/* Interactive Clickable KPI Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/10 text-xs">
+          {[
+            { key: 'overdue' as const, count: deadlineMetrics.overdue, label: 'Overdue', sub: 'Past deadline', bg: 'bg-red-500/20 text-red-300', ring: 'ring-red-400 border-red-400/60' },
+            { key: 'dueToday' as const, count: deadlineMetrics.dueToday, label: 'Due Today', sub: 'Action needed', bg: 'bg-amber-500/20 text-amber-300', ring: 'ring-amber-400 border-amber-400/60' },
+            { key: 'blocked' as const, count: deadlineMetrics.blocked, label: 'Blocked', sub: 'Needs unblock', bg: 'bg-rose-500/25 text-rose-300', ring: 'ring-rose-400 border-rose-400/60' },
+            { key: 'inProgress' as const, count: deadlineMetrics.inProgress, label: 'In Progress', sub: 'Active work', bg: 'bg-sky-500/20 text-sky-300', ring: 'ring-sky-400 border-sky-400/60' },
+            { key: 'completed' as const, count: deadlineMetrics.completed, label: 'Completed', sub: 'Done & verified', bg: 'bg-emerald-500/20 text-emerald-300', ring: 'ring-emerald-400 border-emerald-400/60' },
+          ].map((kpi) => {
+            const active = kpiFilter === kpi.key;
+            return (
+              <button
+                key={kpi.key}
+                type="button"
+                onClick={() => setKpiFilter(active ? '' : kpi.key)}
+                className={`text-left rounded-xl p-2.5 flex items-center gap-2.5 border transition-all cursor-pointer ${
+                  active
+                    ? `bg-white/15 ring-2 ${kpi.ring}`
+                    : 'bg-white/5 border-white/10 hover:bg-white/10'
+                }`}
+              >
+                <div className={`w-8 h-8 rounded-lg ${kpi.bg} flex items-center justify-center font-extrabold text-sm shrink-0`}>
+                  {kpi.count}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-white uppercase tracking-wider truncate">{kpi.label}</div>
+                  <div className="text-[10px] text-slate-400 truncate">{kpi.sub}</div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
+
+      {/* Active Products Quick-Tabs Strip */}
+      {activeProductsForTabs.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          <button
+            type="button"
+            onClick={() => updateFilter('product', '')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all whitespace-nowrap cursor-pointer ${
+              !filterProduct
+                ? 'bg-[#070D19] text-white border-[#070D19] shadow-xs'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <span>All Products</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${!filterProduct ? 'bg-white/15 text-sky-300' : 'bg-slate-100 text-slate-600'}`}>
+              {deadlineMetrics.totalPending}
+            </span>
+          </button>
+          {activeProductsForTabs.map((prod) => {
+            const isSelected = filterProduct === prod.id;
+            return (
+              <button
+                key={prod.id}
+                type="button"
+                onClick={() => updateFilter('product', isSelected ? '' : prod.id)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all whitespace-nowrap cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#2098D0] text-white border-[#2098D0] shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <span>{prod.name}</span>
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                  {prod.openCount}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 1-Line Quick Add Task Bar */}
+      <TaskQuickAddBar
+        products={products}
+        phases={phases}
+        users={users}
+        profile={profile}
+        isAdmin={isAdmin}
+        defaultProductId={filterProduct}
+        onOpenDetailedModal={() => {
+          setNewTask({
+            productId: filterProduct || '',
+            phaseId: '',
+            title: '',
+            assignedTo: '',
+            status: 'Pending',
+            priority: 'Medium',
+            expectedOutput: '',
+            dueDate: '',
+            estimatedEffort: ''
+          });
+          setIsCreateOpen(true);
+        }}
+      />
 
       {/* Modern Filter Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
@@ -1327,6 +1467,17 @@ export default function Tasks() {
             </button>
 
             <button
+              onClick={() => updateFilter('status', filterStatus === 'Blocked' ? '' : 'Blocked')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                filterStatus === 'Blocked'
+                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-700'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              • Blocked
+            </button>
+
+            <button
               onClick={() => updateFilter('status', filterStatus === 'Completed' ? '' : 'Completed')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
                 filterStatus === 'Completed'
@@ -1336,6 +1487,23 @@ export default function Tasks() {
             >
               • Completed
             </button>
+
+            {viewMode === 'list' && (
+              <>
+                <span className="w-px h-4 bg-slate-200 self-center mx-1" />
+                <select
+                  value={groupBy}
+                  onChange={(e) => setGroupBy(e.target.value as any)}
+                  aria-label="Group tasks by"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 focus:outline-none focus:border-[#2098D0]"
+                >
+                  <option value="phase">Group: Phase</option>
+                  <option value="product">Group: Product</option>
+                  <option value="assignee">Group: Engineer</option>
+                  <option value="status">Group: Status</option>
+                </select>
+              </>
+            )}
 
             <span className="w-px h-4 bg-slate-200 self-center mx-1" />
 
@@ -1352,10 +1520,11 @@ export default function Tasks() {
           </div>
 
           {/* Reset Action */}
-          {(searchTerm || filterStatus || filterPriority || (filterAssignee && filterAssignee !== 'all') || filterPhase || filterProduct) && (
+          {(searchTerm || filterStatus || filterPriority || (filterAssignee && filterAssignee !== 'all') || filterPhase || filterProduct || kpiFilter) && (
             <button
               onClick={() => {
                 setSearchInput('');
+                setKpiFilter('');
                 updateFilters({
                   q: '',
                   status: '',
@@ -1787,6 +1956,7 @@ export default function Tasks() {
                                       >
                                         <option value="Pending" className="bg-white text-slate-900">Pending</option>
                                         <option value="In Progress" className="bg-white text-slate-900">In Progress</option>
+                                        <option value="Blocked" className="bg-white text-slate-900">Blocked</option>
                                         <option value="Completed" className="bg-white text-slate-900">Completed</option>
                                       </select>
                                     ) : (
@@ -1807,6 +1977,7 @@ export default function Tasks() {
                                           'bg-orange-50 text-orange-700'
                                         }`}
                                       >
+                                        <option value="Critical" className="bg-white text-slate-900">Critical</option>
                                         <option value="High" className="bg-white text-slate-900">High</option>
                                         <option value="Medium" className="bg-white text-slate-900">Medium</option>
                                         <option value="Low" className="bg-white text-slate-900">Low</option>
@@ -1832,6 +2003,15 @@ export default function Tasks() {
                                       <span className="inline-flex items-center text-xs text-slate-400 gap-1 font-medium" title="Estimated effort">
                                         <Clock className="w-3 h-3 text-slate-400" />
                                         <span>{task.estimatedEffort} {task.estimatedEffort === 1 ? 'hr' : 'hrs'}</span>
+                                      </span>
+                                    )}
+
+                                    {Array.isArray(task.subtasks) && task.subtasks.length > 0 && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200/70">
+                                        <CheckSquare className="w-3 h-3" />
+                                        <span>
+                                          {task.subtasks.filter((s: any) => s.done).length}/{task.subtasks.length}
+                                        </span>
                                       </span>
                                     )}
 
@@ -1913,8 +2093,8 @@ export default function Tasks() {
             collisionDetection={closestCenter}
             onDragEnd={handleDragEnd}
           >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
-              {['Pending', 'In Progress', 'Completed'].map((status) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+              {['Pending', 'In Progress', 'Blocked', 'Completed'].map((status) => (
                 <KanbanColumn 
                   key={status} 
                   status={status} 
@@ -1975,369 +2155,45 @@ export default function Tasks() {
         )}
       </div>
 
-      {/* Task Details Modal */}
-      <AnimatePresence>
+      {/* Linear-Style Slide-Over Task Detail Drawer */}
       {viewingTask && !editingTask && (() => {
         const currentTask = tasks.find(t => t.id === viewingTask.id) || viewingTask;
         const canEdit = canEditTask(currentTask);
         return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            className="bg-white rounded-xl shadow-xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]"
-          >
-            <div className="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
-              <h3 className="text-lg font-semibold text-slate-900">Task Details</h3>
-              <button 
-                onClick={() => { setViewingTask(null); setTaskSummary(null); }} 
-                className="text-slate-400 hover:text-slate-600 transition-colors p-1 rounded-full hover:bg-slate-200"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            
-            <div className="p-6 space-y-6 overflow-y-auto">
-              <div>
-                <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-1">Title</h4>
-                <p className="text-xl font-medium text-slate-900">{currentTask.title}</p>
-              </div>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                <div>
-                  <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-1">Status</h4>
-                  {canEdit ? (
-                    <select
-                      value={currentTask.status}
-                      onChange={(e) => handleStatusChange(currentTask.id, e.target.value)}
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-semibold uppercase tracking-wider border-0 focus:ring-0 cursor-pointer select-none appearance-none ${
-                        currentTask.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' :
-                        currentTask.status === 'In Progress' ? 'bg-blue-100 text-blue-800' :
-                        'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      <option value="Pending" className="bg-white text-slate-900">Pending</option>
-                      <option value="In Progress" className="bg-white text-slate-900">In Progress</option>
-                      <option value="Completed" className="bg-white text-slate-900">Completed</option>
-                    </select>
-                  ) : (
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium ${
-                      currentTask.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' :
-                      currentTask.status === 'In Progress' ? 'bg-primary/10 text-primary' :
-                      'bg-amber-100 text-amber-800'
-                    }`}>
-                      {currentTask.status === 'Completed' && <CheckSquare className="w-4 h-4 mr-1.5" />}
-                      {currentTask.status === 'In Progress' && <Clock className="w-4 h-4 mr-1.5" />}
-                      {currentTask.status === 'Pending' && <AlertCircle className="w-4 h-4 mr-1.5" />}
-                      {currentTask.status}
-                    </span>
-                  )}
-                </div>
-                
-                <div>
-                  <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-1">Priority</h4>
-                  {canEdit ? (
-                    <select
-                      value={currentTask.priority || 'Medium'}
-                      onChange={(e) => handlePriorityChange(currentTask.id, e.target.value)}
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-sm font-bold uppercase tracking-wider focus:ring-0 cursor-pointer select-none appearance-none ${getPriorityBadgeClasses(currentTask.priority)}`}
-                    >
-                      <option value="High" className="bg-white text-slate-900">🔴 High</option>
-                      <option value="Medium" className="bg-white text-slate-900">🟠 Medium</option>
-                      <option value="Low" className="bg-white text-slate-900">⚪ Low</option>
-                    </select>
-                  ) : (
-                    <PriorityBadge priority={currentTask.priority} className="px-2.5 py-0.5 rounded-md text-sm tracking-wider" />
-                  )}
-                </div>
-                
-                <div>
-                  <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-1">Assigned To</h4>
-                  <div className="flex items-center">
-                    {(() => {
-                      const assignedUser = users.find(u => matchesUserRecord(u, currentTask.assignedTo));
-                      return assignedUser ? (
-                        <div className="flex items-center gap-2">
-                          <span className="text-base font-semibold text-slate-900">{assignedUser.name}</span>
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200">
-                            {assignedUser.role}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-base text-slate-500 italic">Unassigned</span>
-                      );
-                    })()}
-                    {isAdmin && (
-                      <button
-                        onClick={() => {
-                          setViewingTask(null);
-                          setEditingTask(currentTask);
-                        }}
-                        className="ml-3 text-xs text-primary hover:text-primary-dark font-medium"
-                      >
-                        Change
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-1">Due Date</h4>
-                  <p className="text-base text-slate-900 flex items-center">
-                    {currentTask.dueDate ? (
-                      <>
-                        <Calendar className="w-4 h-4 mr-1.5 text-slate-500" />
-                        {currentTask.dueDate}
-                      </>
-                    ) : (
-                      <span className="text-slate-400 italic">Not set</span>
-                    )}
-                  </p>
-                </div>
-
-                <div>
-                  <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-1">Effort</h4>
-                  <p className="text-base text-slate-900 flex items-center">
-                    {currentTask.estimatedEffort ? (
-                      <>
-                        <Clock className="w-4 h-4 mr-1.5 text-slate-500" />
-                        {currentTask.estimatedEffort} {currentTask.estimatedEffort === 1 ? 'hr' : 'hrs'}
-                      </>
-                    ) : (
-                      <span className="text-slate-400 italic">Not set</span>
-                    )}
-                  </p>
-                </div>
-              </div>
-              
-              <div>
-                <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-1">Product & Phase</h4>
-                <div className="flex items-center gap-2 p-3 bg-slate-50 rounded-md border border-slate-100">
-                  <span className="bg-primary/10 text-primary text-xs font-bold px-2 py-0.5 rounded tracking-widest uppercase">
-                    {products.find(p => p.id === phases.find(ph => ph.id === currentTask.phaseId)?.productId)?.name || 'Unknown Product'}
-                  </span>
-                  <span className="text-base text-slate-900 font-medium">
-                    {getPhaseName(currentTask.phaseId)}
-                  </span>
-                </div>
-              </div>
-              
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider">Expected Output / Deliverable</h4>
-                  <button
-                    onClick={() => summarizeTaskOutput(currentTask.expectedOutput)}
-                    disabled={isGenerating || !currentTask.expectedOutput}
-                    className="inline-flex items-center px-2 py-1 border border-primary/20 text-xs font-medium rounded-md text-primary bg-primary/10 hover:bg-primary/20 focus:outline-none transition-all disabled:opacity-50"
-                  >
-                    <Sparkles className="w-3 h-3 mr-1.5" />
-                    {isGenerating ? 'Summarizing...' : 'Summarize'}
-                  </button>
-                </div>
-                <div className="bg-slate-50 rounded-md p-4 border border-slate-100">
-                  <ExpandableMarkdownText text={currentTask.expectedOutput} truncateLength={300} />
-                  {taskSummary && (
-                    <div className="mt-4 pt-4 border-t border-slate-200">
-                      <h5 className="text-sm font-bold text-slate-700 mb-2 flex items-center">
-                        <Sparkles className="w-4 h-4 mr-1 text-primary" /> AI Summary
-                      </h5>
-                      <div className="prose prose-sm prose-slate max-w-none">
-                        <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{taskSummary}</ReactMarkdown>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Attachments Section */}
-              <div>
-                <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-2">Deliverables & Documentation</h4>
-
-                {currentTask.attachments && currentTask.attachments.length > 0 ? (
-                  <ul className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
-                    {currentTask.attachments.map((file: any, index: number) => (
-                      <li key={index} className="p-3 bg-white flex items-center justify-between hover:bg-slate-50">
-                        <div className="flex items-center space-x-3 overflow-hidden">
-                          <div className="flex-shrink-0 p-2 bg-slate-100 rounded-lg">
-                            <FileText className="w-5 h-5 text-slate-500" />
-                          </div>
-                          <div className="truncate">
-                            <p className="text-sm font-medium text-slate-900 truncate">{file.name}</p>
-                            <p className="text-xs text-slate-500">
-                              {(file.size / 1024 / 1024).toFixed(2)} MB{formatSafeDate(file.uploadedAt) ? ` • ${formatSafeDate(file.uploadedAt)}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center space-x-2 flex-shrink-0 ml-4">
-                          <a 
-                            href={file.url} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="p-1.5 text-slate-500 hover:text-primary hover:bg-primary/10 rounded-md transition-colors"
-                            title="Download"
-                          >
-                            <Download className="w-4 h-4" />
-                          </a>
-                          {isAdmin && (
-                            <button
-                              onClick={() => handleDeleteAttachment(currentTask.id, file)}
-                              className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
-                              title="Delete"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="bg-slate-50 border border-slate-200 border-dashed rounded-lg p-6 text-center">
-                    <Paperclip className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-                    <p className="text-sm text-slate-500">No deliverables uploaded yet.</p>
-                  </div>
-                )}
-              </div>
-
-              {/* Recent Activity Section */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <Activity className="w-4 h-4 text-indigo-500" />
-                    <span>Recent Task Activity</span>
-                  </h4>
-                  <span className="text-[10px] text-slate-400 font-medium">Last 3 logs</span>
-                </div>
-                {(() => {
-                  const modalLogs = activityLogs.filter(log => {
-                    if (log.targetId && log.targetId === currentTask.id) return true;
-                    if (log.targetTitle && currentTask.title && log.targetTitle.trim().toLowerCase() === currentTask.title.trim().toLowerCase()) return true;
-                    if (log.description && currentTask.title && log.description.toLowerCase().includes(currentTask.title.toLowerCase())) return true;
-                    return false;
-                  }).slice(0, 3);
-
-                  return modalLogs.length > 0 ? (
-                    <div className="space-y-2">
-                      {modalLogs.map((log: any, idx: number) => (
-                        <div key={log.id || idx} className="p-3 bg-slate-50 rounded-lg border border-slate-100 flex items-start gap-3">
-                          <div className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 mt-0.5 shrink-0">
-                            <Activity className="w-4 h-4" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-slate-800">
-                                {log.userName || 'Team member'} {log.userRole && <span className="text-[10px] text-indigo-600 font-normal">({log.userRole})</span>}
-                              </span>
-                              <span className="text-[11px] text-slate-400 font-mono">
-                                {formatSafeDistance(log.timestamp)}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-600 mt-0.5">{log.description}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-slate-400 italic bg-slate-50 p-3 rounded-lg border border-slate-100">
-                      No logged events yet for this task.
-                    </p>
-                  );
-                })()}
-              </div>
-
-              {/* Comments Section */}
-              <div className="pt-6 border-t border-slate-200">
-                <h4 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-4">Comments</h4>
-                
-                <div className="space-y-4 mb-4 max-h-60 overflow-y-auto pr-2">
-                  {taskComments.length > 0 ? (
-                    taskComments.map(comment => {
-                      const user = users.find(u => u.uid === comment.createdBy || u.id === comment.createdBy || (Array.isArray(u.aliasIds) && u.aliasIds.includes(comment.createdBy)));
-                      return (
-                        <div key={comment.id} className="bg-slate-50 p-3 rounded-lg border border-slate-100">
-                          <div className="flex justify-between items-start mb-1">
-                            <span className="font-semibold text-sm text-slate-900">{user?.name || 'Unknown User'}</span>
-                            <span className="text-xs text-slate-500">{formatSafeDate(comment.createdAt, true)}</span>
-                          </div>
-                          <p className="text-sm text-slate-700 whitespace-pre-wrap">{
-                            // Simple mentions highlight mapping
-                            comment.text.split(/(@\w+)/g).map((part: string, i: number) => {
-                              if (part.startsWith('@')) {
-                                const matchedUser = users.find(u => u.name?.toLowerCase().includes(part.substring(1).toLowerCase()));
-                                if (matchedUser) {
-                                  return <span key={i} className="text-primary font-medium bg-primary/10 px-1 rounded">{part}</span>;
-                                }
-                              }
-                              return part;
-                            })
-                          }</p>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <p className="text-sm text-slate-500 italic text-center py-4">No comments yet. Be the first to start the discussion!</p>
-                  )}
-                </div>
-
-                <form onSubmit={handleAddComment} className="mt-4 flex gap-2">
-                  <textarea
-                    rows={2}
-                    placeholder="Add a comment... Use @ to mention someone"
-                    className="flex-1 w-full rounded-md border-slate-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm p-2 border resize-none"
-                    value={newCommentText}
-                    onChange={(e) => setNewCommentText(e.target.value)}
-                  />
-                  <button
-                    type="submit"
-                    disabled={!newCommentText.trim()}
-                    className="self-end inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-primary hover:bg-primary-dark focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary disabled:opacity-50"
-                  >
-                    Post
-                  </button>
-                </form>
-              </div>
-            </div>
-            
-            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setViewingTask(null);
-                  setTaskSummary(null);
-                  navigate(buildDiscussInChatUrl({ refType: 'task', refId: currentTask.id }));
-                }}
-                className="inline-flex items-center gap-1.5 py-2 px-4 border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#116b96] text-xs font-bold rounded-lg transition-colors cursor-pointer"
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                Discuss in Chat
-              </button>
-              <div className="flex items-center space-x-3">
-              {canEditTask(currentTask) && (
-                 <button
-                   onClick={() => {
-                     setEditingTask(currentTask);
-                     setViewingTask(null);
-                     setTaskSummary(null);
-                   }}
-                   className="inline-flex justify-center py-2 px-6 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-primary hover:bg-primary-dark focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-colors"
-                 >
-                   Edit Task
-                 </button>
-              )}
-              <button
-                onClick={() => { setViewingTask(null); setTaskSummary(null); }}
-                className="inline-flex justify-center py-2 px-6 border border-slate-300 shadow-sm text-sm font-medium rounded-md text-slate-700 bg-white hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-colors"
-              >
-                Close
-              </button>
-              </div>
-            </div>
-          </motion.div>
-        </div>
+          <TaskDetailDrawer
+            task={currentTask}
+            onClose={() => { setViewingTask(null); setTaskSummary(null); }}
+            products={products}
+            phases={phases}
+            users={users}
+            profile={profile}
+            isAdmin={isAdmin}
+            canEdit={canEdit}
+            comments={taskComments}
+            activityLogs={activityLogs}
+            newCommentText={newCommentText}
+            onCommentTextChange={setNewCommentText}
+            onAddComment={handleAddComment}
+            onStatusChange={(id, status) => handleStatusChange(id, status)}
+            onPriorityChange={handlePriorityChange}
+            onOpenEditModal={(t) => {
+              const phase = phases.find(ph => ph.id === t.phaseId);
+              setEditingTask({ ...t, productId: t.productId || phase?.productId || '' });
+              setViewingTask(null);
+            }}
+            onRequestDelete={(id) => {
+              setViewingTask(null);
+              setTaskToDelete(id);
+            }}
+            onDiscussInChat={(t) => {
+              navigate(buildDiscussInChatUrl({ refType: 'task', refId: t.id }));
+            }}
+            onDeleteAttachment={handleDeleteAttachment}
+            formatSafeDate={formatSafeDate}
+            formatSafeDistance={formatSafeDistance}
+          />
         );
       })()}
-      </AnimatePresence>
 
       {/* Delete Confirmation Modal */}
       <AnimatePresence>
@@ -2817,6 +2673,7 @@ function KanbanColumn({
         <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center">
           <span className={`w-2 h-2 rounded-full mr-2 shrink-0 ${
             status === 'Completed' ? 'bg-emerald-500' :
+            status === 'Blocked' ? 'bg-rose-500' :
             status === 'In Progress' ? 'bg-blue-500' :
             'bg-amber-500'
           }`} />
@@ -2946,6 +2803,11 @@ function KanbanTask({
           <span className="text-[10px] text-slate-400 font-medium truncate max-w-[120px]">
             {phase?.name}
           </span>
+          {Array.isArray(task.subtasks) && task.subtasks.length > 0 && (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[9px] font-bold border border-sky-200/60">
+              ✓ {task.subtasks.filter((s: any) => s.done).length}/{task.subtasks.length}
+            </span>
+          )}
         </div>
       )}
 
