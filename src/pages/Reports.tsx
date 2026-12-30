@@ -4,12 +4,16 @@ import {
   buildDiscussInChatUrl,
   dispatchMentionNotifications,
   extractMentionedUidsFromText,
+  LAB_FEED_THREAD_ID,
 } from '../lib/chatHelpers';
 import {
   collection,
   addDoc,
   doc,
   updateDoc,
+  onSnapshot,
+  query,
+  where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, logActivity } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -42,6 +46,8 @@ import {
   CheckSquare,
   GitBranch,
   Edit3,
+  Plus,
+  Search,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion } from 'motion/react';
@@ -57,6 +63,11 @@ import {
 } from '../utils/userHelpers';
 import { downloadCSVFile } from '../utils/csvExport';
 import StatusBadge from '../components/ui/StatusBadge';
+import UserAvatar from '../components/ui/UserAvatar';
+import ReportComposerDrawer, {
+  type OpenChatThreadOption,
+  type ReportFormState,
+} from '../components/reports/ReportComposerDrawer';
 
 const AiReportSummarizerModal = React.lazy(
   () => import('../components/reports/AiReportSummarizerModal')
@@ -136,20 +147,36 @@ const SHIFT_PRESETS = [
   { label: '8–4', in: '08:00', out: '16:00' },
 ];
 
-const makeEmptyReport = () => ({
+function getReportProducts(report: any): string[] {
+  if (Array.isArray(report?.productTags) && report.productTags.length > 0) {
+    return report.productTags.map(String).filter(Boolean);
+  }
+  if (typeof report?.productTag === 'string' && report.productTag.trim()) {
+    return report.productTag
+      .split(',')
+      .map((s: string) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+const makeEmptyReport = (): ReportFormState => ({
   date: format(new Date(), 'yyyy-MM-dd'),
   productTag: '',
+  productTags: [],
   revisionRef: '',
   hoursWorked: 8,
   checkIn: '09:00',
   checkOut: '17:00',
   accomplishments: '',
   blockers: 'None',
-  blockerSeverity: 'none' as 'none' | 'P1' | 'P0',
-  selectedTasks: [] as string[],
-  attachments: [] as any[],
+  blockerSeverity: 'none',
+  selectedTasks: [],
+  attachments: [],
   confidenceScore: 3,
   tomorrowGoals: '',
+  linkedChatThreadId: '',
+  linkedChatThreadLabel: '',
 });
 
 export default function Reports() {
@@ -178,7 +205,9 @@ export default function Reports() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isMobileFormExpanded, setIsMobileFormExpanded] = useState(false);
+  const [isComposerOpen, setIsComposerOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [openChatThreads, setOpenChatThreads] = useState<any[]>([]);
 
   // Stream UI state
   const [scopeFilter, setScopeFilter] = useState<'all' | 'mine'>('all');
@@ -204,6 +233,37 @@ export default function Reports() {
   useEffect(() => {
     setActiveTab(resolveReportsTab(searchParams.get('tab')));
   }, [searchParams]);
+
+  useEffect(() => {
+    if (!profile?.uid) return;
+    const qThreads = query(
+      collection(db, 'chatThreads'),
+      where('participants', 'array-contains', profile.uid)
+    );
+    const unsub = onSnapshot(
+      qThreads,
+      (snap) => {
+        setOpenChatThreads(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [profile?.uid]);
+
+  const chatThreadOptions = useMemo<OpenChatThreadOption[]>(() => {
+    const opts: OpenChatThreadOption[] = [
+      { id: LAB_FEED_THREAD_ID, label: 'Lab Feed (Team Channel)', kind: 'channel' },
+    ];
+    for (const thread of openChatThreads) {
+      if (!thread?.id || thread.id === LAB_FEED_THREAD_ID) continue;
+      const participants: string[] = Array.isArray(thread.participants) ? thread.participants : [];
+      const otherUid = participants.find((id) => id !== profile?.uid);
+      const otherUser = users.find((u: any) => u.uid === otherUid || u.id === otherUid);
+      const label = thread.title || otherUser?.name || otherUser?.email || 'Direct Message';
+      opts.push({ id: thread.id, label, kind: 'dm' });
+    }
+    return opts;
+  }, [openChatThreads, profile?.uid, users]);
 
   useEffect(() => {
     setVisibleReportCount(25);
@@ -256,14 +316,16 @@ export default function Reports() {
   const todayKey = useMemo(() => format(new Date(), 'yyyy-MM-dd'), []);
   const sevenDaysAgoKey = useMemo(() => format(subDays(new Date(), 6), 'yyyy-MM-dd'), []);
 
-  const { blockersCount, missingTodayUsers, myReportsCount } = useMemo(() => {
+  const { blockersCount, missingTodayUsers, myReportsCount, submittedTodayCount, pendingReviewCount } = useMemo(() => {
     let bCount = 0;
     let mineCount = 0;
+    let pendingCount = 0;
     const submittedTodayIds = new Set<string>();
 
     for (const r of reports) {
       if (hasRealBlocker(r?.blockers)) bCount += 1;
       if (r?.uid === profile?.uid) mineCount += 1;
+      if ((r?.reviewStatus || 'Pending') === 'Pending') pendingCount += 1;
       const rDate = r?.date
         ? String(r.date).slice(0, 10)
         : r?.createdAt
@@ -285,7 +347,13 @@ export default function Reports() {
       return ids.length > 0 && !ids.some((id) => submittedTodayIds.has(id));
     });
 
-    return { blockersCount: bCount, missingTodayUsers: missing, myReportsCount: mineCount };
+    return {
+      blockersCount: bCount,
+      missingTodayUsers: missing,
+      myReportsCount: mineCount,
+      submittedTodayCount: submittedTodayIds.size,
+      pendingReviewCount: pendingCount,
+    };
   }, [reports, users, todayKey, profile?.uid]);
 
   const filteredReports = useMemo(() => {
@@ -302,16 +370,32 @@ export default function Reports() {
     return reports.filter((report) => {
       if (scopeFilter === 'mine' && report.uid !== profile?.uid) return false;
       if (filterUser && !selectedEmpIds.includes(report.uid)) return false;
-      if (filterProduct && report.productTag !== filterProduct) return false;
+      if (filterProduct && !getReportProducts(report).includes(filterProduct)) return false;
       if (filterStartDate && String(report.date || '') < filterStartDate) return false;
       if (filterEndDate && String(report.date || '') > filterEndDate) return false;
       if (filterStatus && (report.reviewStatus || 'Pending') !== filterStatus) return false;
       if (filterBlockersOnly && !hasRealBlocker(report?.blockers)) return false;
       if (filterCommitOnly && !String(report?.revisionRef || '').trim()) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const haystack = [
+          resolveReportAuthorName(users, report, reports, ''),
+          report.accomplishments,
+          report.blockers,
+          report.tomorrowGoals,
+          report.revisionRef,
+          ...getReportProducts(report),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
       return true;
     });
   }, [
     reports,
+    users,
     allReportEmployees,
     scopeFilter,
     profile?.uid,
@@ -322,6 +406,7 @@ export default function Reports() {
     filterStatus,
     filterBlockersOnly,
     filterCommitOnly,
+    searchQuery,
   ]);
 
   const hasActiveFilters = Boolean(
@@ -372,9 +457,18 @@ export default function Reports() {
       const nextTasks = checked
         ? Array.from(new Set([...prev.selectedTasks, task.id]))
         : prev.selectedTasks.filter((id) => id !== task.id);
-      const nextProduct =
-        checked && !prev.productTag && task.product ? String(task.product) : prev.productTag;
-      return { ...prev, selectedTasks: nextTasks, productTag: nextProduct };
+      const taskProdObj = products.find((p: any) => p.id === task.productId || p.name === task.product);
+      const taskProdName = taskProdObj?.name || (typeof task.product === 'string' ? task.product : '');
+      const nextProductTags =
+        checked && taskProdName && !prev.productTags.includes(taskProdName)
+          ? [...prev.productTags, taskProdName]
+          : prev.productTags;
+      return {
+        ...prev,
+        selectedTasks: nextTasks,
+        productTags: nextProductTags,
+        productTag: nextProductTags.join(', '),
+      };
     });
   };
 
@@ -395,8 +489,16 @@ export default function Reports() {
           : newReport.blockerSeverity === 'P0' && !rawBlocker.startsWith('[P0]')
             ? `[P0] ${rawBlocker}`
             : rawBlocker;
+      const normalizedProductTags =
+        Array.isArray(newReport.productTags) && newReport.productTags.length > 0
+          ? newReport.productTags
+          : newReport.productTag
+            ? [newReport.productTag]
+            : [];
       const payload = {
         ...newReport,
+        productTags: normalizedProductTags,
+        productTag: normalizedProductTags.join(', '),
         hoursWorked: Number(newReport.hoursWorked) || 0,
         blockers: formattedBlocker,
         blockerSeverity: formattedBlocker === 'None' ? 'none' : newReport.blockerSeverity === 'P0' ? 'P0' : 'P1',
@@ -481,7 +583,7 @@ export default function Reports() {
 
       setNewReport(makeEmptyReport());
       setEditingReportId(null);
-      setIsMobileFormExpanded(false);
+      setIsComposerOpen(false);
       toast.success(
         editingReportId ? 'Report updated!' : 'Daily report submitted!'
       );
@@ -676,566 +778,169 @@ export default function Reports() {
       className="space-y-6 pb-10"
     >
       {/* Compact SPX Header */}
-      <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 border-b border-slate-200/70 pb-5">
+      <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-200/70 pb-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 font-display flex items-center gap-2.5">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 font-display flex items-center gap-2.5">
             <span className="p-2 bg-[#0B1220] text-[#5CC2F2] rounded-xl shadow-xs">
-              <FileText className="w-5.5 h-5.5" />
+              <FileText className="w-5 h-5" />
             </span>
             <span>Daily Engineering Reports</span>
           </h1>
-          <p className="text-slate-500 text-xs sm:text-sm mt-1.5 font-medium">
-            Fast daily logs linked to open tasks, Git commits/PCB revs, and P0/P1 blockers.
+          <p className="text-slate-500 text-xs mt-1 font-medium">
+            Multi-product daily logs linked to open tasks, commits, blockers, and team chat threads.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto">
-          <div className="flex items-center gap-2 ml-auto xl:ml-0">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingReportId(null);
+              setNewReport(makeEmptyReport());
+              setIsComposerOpen(true);
+            }}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-extrabold text-white bg-[#2098D0] hover:bg-[#1982B3] transition-colors cursor-pointer shadow-sm whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Write Daily Report</span>
+          </button>
+          {isAdmin && activeTab === 'daily' && (
             <button
               type="button"
-              onClick={() => setIsSummarizerModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#116b96] bg-sky-50 hover:bg-sky-100 border border-sky-200/80 transition-colors cursor-pointer whitespace-nowrap"
+              onClick={handleExportCSV}
+              disabled={filteredReports.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#2098D0]" />
-              <span>AI Summary</span>
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
             </button>
-            {isAdmin && activeTab === 'daily' && (
-              <button
-                type="button"
-                onClick={handleExportCSV}
-                disabled={filteredReports.length === 0}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export CSV</span>
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </header>
 
-      {/* TAB 1: DAILY LOGS */}
-      {activeTab === 'daily' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Fast 30-Second Daily Report Form (5 Cols on xl) */}
-          <div className="xl:col-span-5 xl:sticky xl:top-6">
-            <div className="xl:hidden mb-3">
-              <button
-                type="button"
-                onClick={() => setIsMobileFormExpanded((v) => !v)}
-                className="w-full flex items-center justify-between p-3.5 bg-[#0B1220] text-white rounded-2xl text-xs font-bold cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <ClipboardCheck className="w-4 h-4 text-[#5CC2F2]" />
-                  {editingReportId ? 'Editing Report' : 'New Daily Report'}
-                </span>
-                {isMobileFormExpanded || editingReportId ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
-                )}
-              </button>
-            </div>
-
-            <div
-              className={cn(
-                'bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-5 space-y-4',
-                !isMobileFormExpanded && !editingReportId && 'hidden xl:block'
-              )}
-            >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  <ClipboardCheck className="w-4.5 h-4.5 text-[#2098D0]" />
-                  <span>{editingReportId ? 'Edit Daily Report' : 'New Daily Report'}</span>
-                </h2>
-                <span className="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200/70 text-[#116b96] text-xs font-extrabold tabular-nums">
-                  {newReport.hoursWorked}h logged
-                </span>
-              </div>
-
-              <form onSubmit={handleSubmitReport} className="space-y-4">
-                {/* Row 1: Date & Product */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                      Date
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={newReport.date}
-                      onChange={(e) => setNewReport({ ...newReport, date: e.target.value })}
-                      className="block w-full text-xs font-semibold text-slate-800 border border-slate-200 rounded-xl px-3 py-2.5 bg-white focus:outline-none focus:border-[#2098D0] focus:ring-1 focus:ring-[#2098D0]"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                      Product
-                    </label>
-                    <select
-                      value={newReport.productTag}
-                      onChange={(e) =>
-                        setNewReport({ ...newReport, productTag: e.target.value })
-                      }
-                      className="block w-full text-xs font-semibold text-slate-800 border border-slate-200 rounded-xl px-3 py-2.5 bg-white focus:outline-none focus:border-[#2098D0] focus:ring-1 focus:ring-[#2098D0]"
-                    >
-                      <option value="">Select Product</option>
-                      {productTrackOptions.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Row 2: Check-In / Check-Out + Quick Shift Pills */}
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                        Check-In
-                      </label>
-                      <input
-                        type="time"
-                        required
-                        value={newReport.checkIn}
-                        onChange={(e) => {
-                          const checkIn = e.target.value;
-                          setNewReport({
-                            ...newReport,
-                            checkIn,
-                            hoursWorked: calculateDuration(checkIn, newReport.checkOut),
-                          });
-                        }}
-                        className="block w-full text-xs font-semibold text-slate-800 border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2098D0]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                        Check-Out
-                      </label>
-                      <input
-                        type="time"
-                        required
-                        value={newReport.checkOut}
-                        onChange={(e) => {
-                          const checkOut = e.target.value;
-                          setNewReport({
-                            ...newReport,
-                            checkOut,
-                            hoursWorked: calculateDuration(newReport.checkIn, checkOut),
-                          });
-                        }}
-                        className="block w-full text-xs font-semibold text-slate-800 border border-slate-200 rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-[#2098D0]"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-bold text-slate-400 mr-1">Shift:</span>
-                    {SHIFT_PRESETS.map((preset) => {
-                      const active =
-                        newReport.checkIn === preset.in && newReport.checkOut === preset.out;
-                      return (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() =>
-                            setNewReport({
-                              ...newReport,
-                              checkIn: preset.in,
-                              checkOut: preset.out,
-                              hoursWorked: calculateDuration(preset.in, preset.out),
-                            })
-                          }
-                          className={cn(
-                            'px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer',
-                            active
-                              ? 'bg-[#0B1220] text-white border-[#0B1220]'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                          )}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Row 3: Accomplishments + Commit / PCB Rev */}
-                <div className="space-y-2">
-                  <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
-                    Accomplishments
-                  </label>
-                  <textarea
-                    required
-                    rows={4}
-                    placeholder="What did you finish, test, or fix today?"
-                    value={newReport.accomplishments}
-                    onChange={(e) =>
-                      setNewReport({ ...newReport, accomplishments: e.target.value })
-                    }
-                    className="block w-full text-xs sm:text-sm font-medium text-slate-800 border border-slate-200 rounded-xl p-3 bg-white focus:outline-none focus:border-[#2098D0] focus:ring-1 focus:ring-[#2098D0] leading-relaxed placeholder:text-slate-400"
-                  />
-                  <div className="relative">
-                    <GitBranch className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      placeholder="Optional Git commit / PCB rev (e.g. a03a3dc · PCB v2.1)"
-                      value={newReport.revisionRef}
-                      onChange={(e) =>
-                        setNewReport({ ...newReport, revisionRef: e.target.value })
-                      }
-                      className="block w-full pl-8 pr-3 py-2 text-[11px] font-mono text-slate-700 border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#2098D0]"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 4: Open Tasks Worked On */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                      Tasks Worked On ({newReport.selectedTasks.length})
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200/70">
-                        <button
-                          type="button"
-                          onClick={() => setTaskScope('mine')}
-                          className={cn(
-                            'px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer',
-                            taskScope === 'mine'
-                              ? 'bg-white text-slate-900 shadow-2xs'
-                              : 'text-slate-500'
-                          )}
-                        >
-                          My Open
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setTaskScope('all')}
-                          className={cn(
-                            'px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer',
-                            taskScope === 'all'
-                              ? 'bg-white text-slate-900 shadow-2xs'
-                              : 'text-slate-500'
-                          )}
-                        >
-                          All Open
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!newReport.accomplishments.trim()) {
-                            toast('Write accomplishments first to auto-match tasks.', {
-                              icon: 'ℹ️',
-                            });
-                            return;
-                          }
-                          const suggestions = suggestTasksForReport(
-                            { accomplishments: newReport.accomplishments, uid: profile?.uid },
-                            tasks,
-                            users
-                          );
-                          const matched = suggestions
-                            .filter((s) => s.confidence >= 35)
-                            .map((s) => s.task.id);
-                          if (matched.length > 0) {
-                            setNewReport((prev) => ({
-                              ...prev,
-                              selectedTasks: Array.from(
-                                new Set([...prev.selectedTasks, ...matched])
-                              ),
-                            }));
-                            toast.success(`Matched ${matched.length} task(s)!`);
-                          } else {
-                            toast('No direct task match found.', { icon: '🔍' });
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-sky-50 text-[#116b96] border border-sky-200/70 hover:bg-sky-100 cursor-pointer"
-                      >
-                        <Sparkles className="w-3 h-3 text-[#2098D0]" />
-                        <span>Auto-Match</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="max-h-44 overflow-y-auto border border-slate-200/80 rounded-xl p-2 bg-slate-50/60 space-y-1.5">
-                    {openTaskOptions.length === 0 ? (
-                      <p className="text-center py-4 text-[11px] font-medium text-slate-400">
-                        {taskScope === 'mine'
-                          ? 'No open tasks assigned to you.'
-                          : 'No open tasks found.'}
-                      </p>
-                    ) : (
-                      openTaskOptions.map((task: any) => {
-                        const checked = newReport.selectedTasks.includes(task.id);
-                        return (
-                          <label
-                            key={task.id}
-                            className={cn(
-                              'flex items-start gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors',
-                              checked
-                                ? 'bg-white border-[#2098D0] shadow-2xs'
-                                : 'bg-white/70 border-slate-100 hover:border-slate-200'
-                            )}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) => handleToggleTask(task, e.target.checked)}
-                              className="mt-0.5 rounded border-slate-300 text-[#2098D0] focus:ring-[#2098D0]"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-[11px] font-bold text-slate-800 line-clamp-1">
-                                {task.title}
-                              </p>
-                              <div className="flex items-center gap-1.5 mt-0.5">
-                                {task.product && (
-                                  <span className="text-[9px] font-bold text-sky-700 bg-sky-50 px-1.5 py-0.2 rounded border border-sky-100">
-                                    {task.product}
-                                  </span>
-                                )}
-                                <StatusBadge
-                                  status={task.status}
-                                  className="text-[9px] uppercase"
-                                />
-                              </div>
-                            </div>
-                          </label>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                {/* Row 5: Blockers Toggle */}
-                <div className="space-y-2">
-                  <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
-                    Blockers
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setNewReport((prev) => ({ ...prev, blockers: 'None' }))}
-                      className={cn(
-                        'py-2 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
-                        newReport.blockers === 'None'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                      )}
-                    >
-                      <Smile className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>No Blockers</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setNewReport((prev) => ({
-                          ...prev,
-                          blockers: prev.blockers === 'None' ? '' : prev.blockers,
-                        }))
-                      }
-                      className={cn(
-                        'py-2 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
-                        newReport.blockers !== 'None'
-                          ? 'bg-rose-50 text-rose-800 border-rose-300'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                      )}
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                      <span>Has Blocker</span>
-                    </button>
-                  </div>
-                  {newReport.blockers !== 'None' && (
-                    <div className="space-y-2">
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setNewReport((prev) => ({ ...prev, blockerSeverity: 'P0' }))}
-                          className={cn(
-                            'flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer',
-                            newReport.blockerSeverity === 'P0'
-                              ? 'bg-rose-600 text-white border-rose-600'
-                              : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
-                          )}
-                        >
-                          P0 — Stops Pilot / Fab
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setNewReport((prev) => ({ ...prev, blockerSeverity: 'P1' }))}
-                          className={cn(
-                            'flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer',
-                            newReport.blockerSeverity !== 'P0'
-                              ? 'bg-amber-500 text-white border-amber-500'
-                              : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'
-                          )}
-                        >
-                          P1 — Technical Issue
-                        </button>
-                      </div>
-                      <textarea
-                        required
-                        rows={2}
-                        placeholder="Describe the blocker clearly so it can be unblocked fast..."
-                        value={newReport.blockers}
-                        onChange={(e) =>
-                          setNewReport({ ...newReport, blockers: e.target.value })
-                        }
-                        className="block w-full text-xs font-medium text-slate-800 border border-rose-200 rounded-xl p-2.5 bg-rose-50/30 focus:outline-none focus:border-rose-400"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Row 6: Tomorrow's Plan (Simple Textarea) */}
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
-                    Tomorrow&apos;s Plan <span className="text-slate-400 font-medium normal-case">(1 goal per line)</span>
-                  </label>
-                  <textarea
-                    rows={2}
-                    placeholder="e.g. Oscilloscope 5V rail check on fresh PCB"
-                    value={newReport.tomorrowGoals}
-                    onChange={(e) =>
-                      setNewReport({ ...newReport, tomorrowGoals: e.target.value })
-                    }
-                    className="block w-full text-xs font-medium text-slate-800 border border-slate-200 rounded-xl p-2.5 bg-white focus:outline-none focus:border-[#2098D0]"
-                  />
-                </div>
-
-                {/* Row 7: Confidence (5-Button Selector) + Compact File Attachment */}
-                <div className="space-y-2">
-                  <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
-                    Confidence
-                  </label>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {CONFIDENCE_OPTIONS.map((opt) => {
-                      const active = newReport.confidenceScore === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() =>
-                            setNewReport({ ...newReport, confidenceScore: opt.value })
-                          }
-                          className={cn(
-                            'py-1.5 rounded-lg border text-center transition-all cursor-pointer',
-                            active
-                              ? opt.activeClass
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                          )}
-                        >
-                          <div className="text-xs font-black leading-none">{opt.value}</div>
-                          <div className="text-[9px] font-semibold mt-0.5 truncate px-0.5">
-                            {opt.label}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="flex items-center justify-between gap-2 px-3 py-2.5 border border-dashed border-slate-300 rounded-xl bg-slate-50/60 hover:bg-slate-100/70 cursor-pointer transition-colors">
-                    <span className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                      <Upload className="w-4 h-4 text-[#2098D0]" />
-                      <span>Attach files / logs / schematics</span>
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-400">Browse</span>
-                    <input type="file" className="hidden" onChange={handleFileUpload} multiple />
-                  </label>
-
-                  {uploadProgress !== null && (
-                    <div className="space-y-1">
-                      <div className="h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[#2098D0] transition-all"
-                          style={{ width: `${uploadProgress}%` }}
-                        />
-                      </div>
-                      <p className="text-[10px] font-bold text-slate-400">
-                        Uploading {Math.round(uploadProgress)}%
-                      </p>
-                    </div>
-                  )}
-
-                  {uploadError && (
-                    <p className="text-[11px] font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
-                      {uploadError}
-                    </p>
-                  )}
-
-                  {newReport.attachments.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {newReport.attachments.map((att, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700"
-                        >
-                          <FileText className="w-3 h-3 text-[#2098D0]" />
-                          <span className="max-w-[140px] truncate">{att.name}</span>
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveNewAttachment(idx)}
-                              className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Submit Row */}
-                <div className="flex gap-2.5 pt-2 border-t border-slate-100">
-                  {editingReportId && (
-                    <button
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={() => {
-                        setEditingReportId(null);
-                        setNewReport(makeEmptyReport());
-                      }}
-                      className="px-4 py-2.5 rounded-xl text-xs font-bold border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || uploadProgress !== null}
-                    className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold text-white bg-[#2098D0] hover:bg-[#1b84b6] disabled:opacity-50 transition-colors cursor-pointer shadow-xs"
-                  >
-                    {isSubmitting ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {isSubmitting
-                        ? 'Saving...'
-                        : uploadProgress !== null
-                          ? 'Uploading...'
-                          : editingReportId
-                            ? 'Save Changes'
-                            : 'Publish Report'}
-                    </span>
-                  </button>
-                </div>
-              </form>
+      {/* 4-Card Clickable Summary KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <button
+          type="button"
+          onClick={() =>
+            updateFilters(
+              filterStartDate === todayKey && filterEndDate === todayKey
+                ? { startDate: '', endDate: '' }
+                : { startDate: todayKey, endDate: todayKey }
+            )
+          }
+          className={cn(
+            'text-left rounded-2xl p-3.5 border flex items-center gap-3 transition-all cursor-pointer',
+            filterStartDate === todayKey && filterEndDate === todayKey
+              ? 'bg-[#070D19] text-white border-[#070D19] shadow-sm'
+              : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-2xs'
+          )}
+        >
+          <span className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center font-extrabold text-sm shrink-0">
+            {submittedTodayCount}
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider truncate">Submitted Today</div>
+            <div className={cn('text-[10px] truncate', filterStartDate === todayKey ? 'text-slate-300' : 'text-slate-400')}>
+              Filter today&apos;s logs
             </div>
           </div>
+        </button>
 
+        <div className="rounded-2xl p-3.5 border bg-white border-slate-200/80 shadow-2xs flex items-center gap-3">
+          <span className={cn(
+            'w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0',
+            missingTodayUsers.length > 0 ? 'bg-amber-500/15 text-amber-600' : 'bg-emerald-500/15 text-emerald-600'
+          )}>
+            {missingTodayUsers.length}
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 truncate">Missing Today</div>
+            <div className="text-[10px] text-slate-400 truncate">
+              {missingTodayUsers.length > 0
+                ? missingTodayUsers.slice(0, 2).map((u: any) => u.name?.split(' ')[0]).join(', ') + (missingTodayUsers.length > 2 ? ' +' + (missingTodayUsers.length - 2) : '')
+                : 'Everyone reported!'}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => updateFilter('blockers', filterBlockersOnly ? '' : '1')}
+          className={cn(
+            'text-left rounded-2xl p-3.5 border flex items-center gap-3 transition-all cursor-pointer',
+            filterBlockersOnly
+              ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+              : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-2xs'
+          )}
+        >
+          <span className={cn(
+            'w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0',
+            filterBlockersOnly ? 'bg-white/20 text-white' : 'bg-rose-500/15 text-rose-600'
+          )}>
+            {blockersCount}
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider truncate">Active Blockers</div>
+            <div className={cn('text-[10px] truncate', filterBlockersOnly ? 'text-rose-100' : 'text-slate-400')}>
+              Filter reports with blockers
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => updateFilter('status', filterStatus === 'Pending' ? '' : 'Pending')}
+          className={cn(
+            'text-left rounded-2xl p-3.5 border flex items-center gap-3 transition-all cursor-pointer',
+            filterStatus === 'Pending'
+              ? 'bg-[#2098D0] text-white border-[#2098D0] shadow-sm'
+              : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-2xs'
+          )}
+        >
+          <span className={cn(
+            'w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0',
+            filterStatus === 'Pending' ? 'bg-white/20 text-white' : 'bg-sky-500/15 text-[#2098D0]'
+          )}>
+            {pendingReviewCount}
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider truncate">Pending Review</div>
+            <div className={cn('text-[10px] truncate', filterStatus === 'Pending' ? 'text-sky-100' : 'text-slate-400')}>
+              Awaiting manager check
+            </div>
+          </div>
+        </button>
+      </div>
+
+      {/* FULL-WIDTH REPORTS FEED */}
+      {activeTab === 'daily' && (
+        <div className="space-y-4">
           {/* Right Column: Clean Scannable Team Reports Stream (7 Cols on xl) */}
-          <div className="xl:col-span-7 space-y-4">
+          <div className="space-y-4">
             {/* Compact Filter Bar */}
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 space-y-3">
+              {/* Live Search Input */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search reports by engineer, product, accomplishment, blocker, or commit..."
+                  className="w-full pl-9 pr-8 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#2098D0]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200/70">
                   <button
@@ -1505,9 +1210,20 @@ export default function Reports() {
                       {/* Card Header */}
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                         <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-full bg-[#0B1220] text-[#5CC2F2] flex items-center justify-center font-bold text-xs uppercase shrink-0">
-                            {authorName.slice(0, 2)}
-                          </div>
+                          {(() => {
+                            const authorUser = users.find(
+                              (u: any) =>
+                                u.uid === report.uid ||
+                                u.id === report.uid ||
+                                u.legacyUid === report.uid
+                            );
+                            return (
+                              <UserAvatar
+                                user={authorUser || { name: authorName }}
+                                sizeClass="w-9 h-9"
+                              />
+                            );
+                          })()}
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <p className="text-sm font-bold text-slate-900 leading-snug">
@@ -1518,15 +1234,37 @@ export default function Reports() {
                                   Former
                                 </span>
                               )}
-                              {report.productTag && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-[#116b96] border border-sky-200/70">
-                                  {report.productTag}
+                              {getReportProducts(report).map((prodName) => (
+                                <span
+                                  key={prodName}
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-[#116b96] border border-sky-200/70"
+                                >
+                                  {prodName}
                                 </span>
-                              )}
+                              ))}
                               {report.revisionRef && (
                                 <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
                                   {report.revisionRef}
                                 </span>
+                              )}
+                              {report.linkedChatThreadId && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigate(
+                                      buildDiscussInChatUrl({
+                                        refType: 'report',
+                                        refId: report.id,
+                                        threadId: report.linkedChatThreadId,
+                                      })
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 transition-colors cursor-pointer"
+                                  title="Open linked chat conversation"
+                                >
+                                  <MessageSquare className="w-3 h-3" />
+                                  <span>{report.linkedChatThreadLabel || 'Linked Chat'}</span>
+                                </button>
                               )}
                             </div>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-[11px] font-semibold text-slate-500">
@@ -1558,13 +1296,19 @@ export default function Reports() {
                           <button
                             type="button"
                             onClick={() =>
-                              navigate(buildDiscussInChatUrl({ refType: 'report', refId: report.id }))
+                              navigate(
+                                buildDiscussInChatUrl({
+                                  refType: 'report',
+                                  refId: report.id,
+                                  threadId: report.linkedChatThreadId || undefined,
+                                })
+                              )
                             }
                             className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#116b96] border border-sky-200/80 transition-colors cursor-pointer"
                             title="Discuss this report in Team Chat"
                           >
                             <MessageSquare className="w-3 h-3" />
-                            <span>Discuss</span>
+                            <span>{report.linkedChatThreadId ? 'Open Chat' : 'Discuss'}</span>
                           </button>
                           {isReportManager ? (
                             <select
@@ -1655,10 +1399,12 @@ export default function Reports() {
                             <button
                               type="button"
                               onClick={() => {
+                                const parsedProducts = getReportProducts(report);
                                 setEditingReportId(report.id);
                                 setNewReport({
                                   date: report.date || format(new Date(), 'yyyy-MM-dd'),
-                                  productTag: report.productTag || '',
+                                  productTag: parsedProducts.join(', '),
+                                  productTags: parsedProducts,
                                   revisionRef: report.revisionRef || '',
                                   hoursWorked: report.hoursWorked || 8,
                                   checkIn: report.checkIn || '09:00',
@@ -1676,9 +1422,10 @@ export default function Reports() {
                                     : [],
                                   confidenceScore: report.confidenceScore || 3,
                                   tomorrowGoals: report.tomorrowGoals || '',
+                                  linkedChatThreadId: report.linkedChatThreadId || '',
+                                  linkedChatThreadLabel: report.linkedChatThreadLabel || '',
                                 });
-                                setIsMobileFormExpanded(true);
-                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                                setIsComposerOpen(true);
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer transition-colors"
                             >
@@ -1912,6 +1659,31 @@ export default function Reports() {
           </div>
         </div>
       )}
+
+      {/* Slide-Over Report Composer Drawer (Multi-Product + Open Chat Link) */}
+      <ReportComposerDrawer
+        isOpen={isComposerOpen}
+        isEditing={Boolean(editingReportId)}
+        report={newReport}
+        onChange={setNewReport}
+        onClose={() => {
+          setIsComposerOpen(false);
+          setEditingReportId(null);
+        }}
+        onSubmit={handleSubmitReport}
+        isSubmitting={isSubmitting}
+        productTrackOptions={productTrackOptions}
+        openTaskOptions={openTaskOptions}
+        taskScope={taskScope}
+        onTaskScopeChange={setTaskScope}
+        onToggleTask={handleToggleTask}
+        chatThreadOptions={chatThreadOptions}
+        uploadProgress={uploadProgress}
+        uploadError={uploadError}
+        onFileUpload={handleFileUpload}
+        onRemoveAttachment={handleRemoveNewAttachment}
+        isAdmin={isAdmin}
+      />
 
       {/* Single Clean AI Summary Modal */}
       {isSummarizerModalOpen && (
