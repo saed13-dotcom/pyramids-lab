@@ -1454,6 +1454,114 @@ async function startServer() {
     }
   });
 
+  const escapeEmailHtml = (val: any): string =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  // Report Review Email Notification Endpoint (sent from info@smartpyramids.com)
+  app.post('/api/send-report-review-email', async (req, res) => {
+    try {
+      const {
+        toEmail,
+        engineerName,
+        reportDate,
+        reviewStatus,
+        managerScore,
+        comment,
+        reviewerName,
+      } = req.body || {};
+
+      if (!toEmail || !String(toEmail).includes('@')) {
+        return res.status(400).json({ success: false, error: 'Missing or invalid engineer email address' });
+      }
+
+      const appBaseUrl = (process.env.APP_URL || 'https://visible-blue-stork-25.hostingersite.com').replace(/\/+$/, '');
+      const statusLabel = String(reviewStatus || 'Reviewed');
+      const statusColor =
+        statusLabel === 'Needs Revision'
+          ? '#e11d48'
+          : statusLabel === 'Approved'
+            ? '#059669'
+            : '#2098D0';
+      const statusBg =
+        statusLabel === 'Needs Revision'
+          ? '#fff1f2'
+          : statusLabel === 'Approved'
+            ? '#ecfdf5'
+            : '#f0f9ff';
+
+      const safeEngineer = escapeEmailHtml(engineerName || 'Engineer');
+      const safeDate = escapeEmailHtml(reportDate || new Date().toISOString().slice(0, 10));
+      const safeReviewer = escapeEmailHtml(reviewerName || 'Management');
+      const safeComment = comment ? escapeEmailHtml(String(comment)).replace(/\n/g, '<br/>') : '';
+      const scoreNum = Number(managerScore || 0);
+      const starsHtml =
+        scoreNum > 0
+          ? `<div style="margin-top: 12px; font-size: 14px; color: #334155;"><strong>Quality Rating:</strong> <span style="color: #f59e0b; font-size: 16px;">${'★'.repeat(Math.min(5, Math.max(0, scoreNum)))}${'☆'.repeat(Math.max(0, 5 - Math.min(5, scoreNum)))}</span> <strong>(${scoreNum}/5)</strong></div>`
+          : '';
+
+      const htmlContent = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 620px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; background: #ffffff;">
+          <div style="background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%); color: #ffffff; padding: 22px 24px;">
+            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: #38bdf8; font-weight: 700;">Smart Pyramids Lab • Daily Report Review</div>
+            <h2 style="margin: 6px 0 0 0; font-size: 20px; font-weight: 700;">Your Daily Report (${safeDate}) Has Been Reviewed</h2>
+          </div>
+          <div style="padding: 24px;">
+            <p style="margin: 0 0 14px 0;">Hello <strong>${safeEngineer}</strong>,</p>
+            <p style="margin: 0 0 16px 0; color: #475569;"><strong>${safeReviewer}</strong> has reviewed your daily engineering report for <strong>${safeDate}</strong>.</p>
+
+            <div style="background: ${statusBg}; border-left: 4px solid ${statusColor}; padding: 14px 16px; border-radius: 8px; margin-bottom: 18px;">
+              <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: #64748b; font-weight: 700;">Review Status</div>
+              <div style="font-size: 18px; font-weight: 800; color: ${statusColor}; margin-top: 2px;">${escapeEmailHtml(statusLabel)}</div>
+              ${starsHtml}
+            </div>
+
+            ${
+              safeComment
+                ? `<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
+                     <div style="font-size: 12px; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">Manager Feedback &amp; Next Steps</div>
+                     <div style="font-size: 14px; color: #1e293b;">${safeComment}</div>
+                   </div>`
+                : ''
+            }
+
+            <div style="text-align: center; margin-top: 22px;">
+              <a href="${appBaseUrl}/reports" style="display: inline-block; background-color: #2098D0; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 11px 24px; border-radius: 8px;">Open Daily Reports Portal</a>
+            </div>
+          </div>
+          <div style="background: #f8fafc; border-top: 1px solid #e2e8f0; color: #64748b; text-align: center; padding: 14px; font-size: 12px;">
+            Sent via <strong>info@smartpyramids.com</strong> • Smart Pyramids Lab Engineering Portal
+          </div>
+        </div>
+      `;
+
+      const mailRes = await safeSendEmail({
+        to: String(toEmail).trim(),
+        subject: `[SPX Lab] Daily Report ${statusLabel} — ${safeDate}`,
+        html: htmlContent,
+      });
+
+      return res.json({
+        success: true,
+        emailDelivered: Boolean(mailRes.success && !mailRes.simulated),
+        simulated: Boolean(mailRes.simulated),
+        isAuthError: Boolean(mailRes.isAuthError),
+        message: mailRes.simulated
+          ? 'SMTP password not configured yet (simulated).'
+          : mailRes.success
+            ? `Review email sent to ${toEmail}`
+            : mailRes.error || 'Email delivery failed',
+      });
+    } catch (error: any) {
+      console.error('Failed to send report review email:', error);
+      res.status(500).json({ success: false, error: error?.message || 'Failed to send report review email' });
+    }
+  });
+
   // Generate and Send Daily Digest Helper
   async function generateAndSendDailyDigest(customRecipient?: string) {
     console.log('Generating and sending Daily Digest for:', customRecipient || 'default managers');
@@ -3294,13 +3402,48 @@ async function startServer() {
       console.warn('Push notification delivery warning:', pushErr.message);
     }
 
+    // 3B. Dispatch Reminder Emails via info@smartpyramids.com (best-effort)
+    let emailSentCount = 0;
+    const appBaseUrl = (process.env.APP_URL || 'https://visible-blue-stork-25.hostingersite.com').replace(/\/+$/, '');
+    const todayLabel = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    for (const u of targetedUsers) {
+      if (!u?.email || !String(u.email).includes('@')) continue;
+      try {
+        const mailRes = await safeSendEmail({
+          to: String(u.email).trim(),
+          subject: `⏰ ${title} — ${todayLabel}`,
+          html: `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+              <div style="background: #dc2626; color: #ffffff; padding: 20px 24px;">
+                <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.9; font-weight: 700;">Smart Pyramids Lab • Daily Compliance Reminder</div>
+                <h2 style="margin: 6px 0 0 0; font-size: 19px;">${escapeEmailHtml(title)}</h2>
+              </div>
+              <div style="padding: 24px;">
+                <p style="margin: 0 0 12px 0;">Hello <strong>${escapeEmailHtml(u.name || 'Engineer')}</strong>,</p>
+                <p style="margin: 0 0 18px 0; color: #475569;">${escapeEmailHtml(message)}</p>
+                <div style="text-align: center; margin-top: 20px;">
+                  <a href="${appBaseUrl}/reports" style="display: inline-block; background-color: #2098D0; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 11px 24px; border-radius: 8px;">Submit Daily Report Now</a>
+                </div>
+              </div>
+              <div style="background: #f8fafc; border-top: 1px solid #e2e8f0; color: #64748b; text-align: center; padding: 14px; font-size: 12px;">
+                Sent via <strong>info@smartpyramids.com</strong> • Smart Pyramids Lab Management System
+              </div>
+            </div>
+          `,
+        });
+        if (mailRes.success && !mailRes.simulated) emailSentCount++;
+      } catch {
+        // Non-fatal
+      }
+    }
+
     // 4. Log in activityLogs
     try {
       await firestore.collection('activityLogs').add({
         type: '9pm_reminder_broadcast',
         action: 'reminder_sent',
         title,
-        description: `Dispatched 9 PM reminder to ${targetedUsers.length} members (${targetRole})`,
+        description: `Dispatched 9 PM reminder to ${targetedUsers.length} members (${targetRole}), emails sent: ${emailSentCount}`,
         triggeredBy: triggeredByName,
         timestamp: nowIso
       });
@@ -3315,6 +3458,7 @@ async function startServer() {
       priority,
       recipientsCount: targetedUsers.length,
       pushSentCount,
+      emailSentCount,
       recipients: targetedUsers.map((u: any) => ({ id: u.uid || u.id, name: u.name, email: u.email })),
       timestamp: nowIso
     };

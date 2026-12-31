@@ -37,6 +37,7 @@ import toast from 'react-hot-toast';
 import { TIMEZONE_OPTIONS } from '../constants/timezones';
 import { downloadCSVFile } from '../utils/csvExport';
 import { isPrimaryAdmin } from '../constants/auth';
+import EmailRemindersPanel from './EmailRemindersPanel';
 
 export { TIMEZONE_OPTIONS };
 
@@ -497,6 +498,9 @@ export default function AdminComplianceDashboard({ users, tasks = [] }: AdminCom
 
   return (
     <div className="space-y-6">
+      {/* 0. Email & Automated Reminders (info@smartpyramids.com) */}
+      <EmailRemindersPanel />
+
       {/* 1. Header & Quick Actions */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

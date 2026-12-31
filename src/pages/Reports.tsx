@@ -20,6 +20,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { format, subDays } from 'date-fns';
 import { uploadToDrive } from '../lib/drive';
 import { notifyTelegramEvent } from '../lib/telegramNotifier';
+import { notifyReportReviewedEmail } from '../lib/emailNotifier';
 import {
   Send,
   FileText,
@@ -723,6 +724,13 @@ export default function Reports() {
     }));
   };
 
+  const resolveReportAuthorEmail = (report: any): string => {
+    if (report?.userEmail && String(report.userEmail).includes('@')) return String(report.userEmail);
+    const uid = report?.uid || report?.userId;
+    const match = users.find((u: any) => u.uid === uid || u.id === uid || u.legacyUid === uid);
+    return match?.email || '';
+  };
+
   const handleUpdateReportStatus = async (reportId: string, newStatus: string) => {
     try {
       const targetReport = reports.find((r) => r.id === reportId);
@@ -739,6 +747,21 @@ export default function Reports() {
         priority: newStatus === 'Needs Revision' ? 'high' : 'normal',
         path: '/reports',
       });
+      const authorEmail = resolveReportAuthorEmail(targetReport);
+      if (authorEmail) {
+        const latestComment = Array.isArray(targetReport?.comments) && targetReport.comments.length > 0
+          ? targetReport.comments[targetReport.comments.length - 1]?.text
+          : undefined;
+        notifyReportReviewedEmail({
+          toEmail: authorEmail,
+          engineerName: targetReport?.userName || 'Engineer',
+          reportDate: targetReport?.date || '',
+          reviewStatus: newStatus,
+          managerScore: targetReport?.managerScore,
+          comment: latestComment,
+          reviewerName: profile?.name || 'Management',
+        });
+      }
       toast.success(`Status updated to ${newStatus}`);
     } catch (err) {
       console.error(err);
@@ -794,6 +817,21 @@ export default function Reports() {
           url: '/reports',
           type: 'report_comment',
         });
+      }
+
+      if (isReportManager) {
+        const authorEmail = resolveReportAuthorEmail(report);
+        if (authorEmail && authorEmail.toLowerCase() !== (profile.email || '').toLowerCase()) {
+          notifyReportReviewedEmail({
+            toEmail: authorEmail,
+            engineerName: report.userName || 'Engineer',
+            reportDate: report.date || '',
+            reviewStatus: report.reviewStatus || 'Reviewed',
+            managerScore: report.managerScore,
+            comment: text,
+            reviewerName: profile.name || 'Management',
+          });
+        }
       }
 
       toast.success('Note added');
@@ -1510,6 +1548,21 @@ export default function Reports() {
                                       await updateDoc(doc(db, 'dailyReports', report.id), {
                                         managerScore: star,
                                       });
+                                      const authorEmail = resolveReportAuthorEmail(report);
+                                      if (authorEmail) {
+                                        const latestComment = Array.isArray(report?.comments) && report.comments.length > 0
+                                          ? report.comments[report.comments.length - 1]?.text
+                                          : undefined;
+                                        notifyReportReviewedEmail({
+                                          toEmail: authorEmail,
+                                          engineerName: report.userName || 'Engineer',
+                                          reportDate: report.date || '',
+                                          reviewStatus: report.reviewStatus || 'Reviewed',
+                                          managerScore: star,
+                                          comment: latestComment,
+                                          reviewerName: profile?.name || 'Management',
+                                        });
+                                      }
                                       toast.success('Rating saved');
                                     } catch {
                                       toast.error('Failed to save rating');
