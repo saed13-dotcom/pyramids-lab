@@ -29,6 +29,10 @@ import {
   Cpu,
   Palette,
   FolderOpen,
+  FolderPlus,
+  FolderUp,
+  ChevronRight,
+  ArrowLeft,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useUsers } from '../contexts/AppDataContext';
@@ -124,9 +128,23 @@ function normalizeRoleToDept(role?: string | null): DepartmentKey {
   return 'general';
 }
 
-async function ensureDepartmentDriveFolderId(driveFolderName: string): Promise<string | undefined> {
-  if (departmentDriveFolderCache[driveFolderName]) {
-    return departmentDriveFolderCache[driveFolderName];
+function normalizeFolderPath(raw?: string | null): string {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join('/');
+}
+
+async function ensureDriveFolder(
+  folderName: string,
+  parentId?: string
+): Promise<string | undefined> {
+  const cacheKey = `${parentId || 'root'}::${folderName}`;
+  if (departmentDriveFolderCache[cacheKey]) {
+    return departmentDriveFolderCache[cacheKey];
   }
   try {
     const authHeaders = await getDriveAuthHeadersAsync();
@@ -137,19 +155,96 @@ async function ensureDepartmentDriveFolderId(driveFolderName: string): Promise<s
         'Content-Type': 'application/json',
         ...authHeaders,
       },
-      body: JSON.stringify({ name: driveFolderName }),
+      body: JSON.stringify({
+        name: folderName,
+        ...(parentId ? { parentId } : {}),
+      }),
     });
     if (res.ok) {
       const data = await res.json();
       if (data?.id && !String(data.id).startsWith('local-')) {
-        departmentDriveFolderCache[driveFolderName] = data.id;
+        departmentDriveFolderCache[cacheKey] = data.id;
         return data.id;
       }
     }
   } catch (err) {
-    console.warn(`Could not ensure Drive folder "${driveFolderName}":`, err);
+    console.warn(`Could not ensure Drive folder "${folderName}":`, err);
   }
   return undefined;
+}
+
+async function ensureDriveFolderPath(
+  rootDriveFolderName: string,
+  relativeFolderPath: string
+): Promise<string | undefined> {
+  let currentId = await ensureDriveFolder(rootDriveFolderName);
+  const segments = normalizeFolderPath(relativeFolderPath).split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (!currentId) break;
+    currentId = await ensureDriveFolder(seg, currentId);
+  }
+  return currentId;
+}
+
+interface UploadQueueItem {
+  file: File;
+  relativeFolder: string;
+}
+
+async function readDroppedEntries(dataTransfer: DataTransfer): Promise<UploadQueueItem[]> {
+  const items = Array.from(dataTransfer.items || []);
+  const results: UploadQueueItem[] = [];
+
+  const readEntry = (entry: any, prefix: string): Promise<void> =>
+    new Promise((resolve) => {
+      if (!entry) return resolve();
+      if (entry.isFile) {
+        entry.file(
+          (f: File) => {
+            results.push({ file: f, relativeFolder: normalizeFolderPath(prefix) });
+            resolve();
+          },
+          () => resolve()
+        );
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const readAll = () => {
+          reader.readEntries(
+            async (entries: any[]) => {
+              if (!entries || entries.length === 0) {
+                resolve();
+                return;
+              }
+              for (const child of entries) {
+                await readEntry(child, nextPrefix);
+              }
+              readAll();
+            },
+            () => resolve()
+          );
+        };
+        readAll();
+      } else {
+        resolve();
+      }
+    });
+
+  let usedEntries = false;
+  for (const item of items) {
+    const entry = (item as any).webkitGetAsEntry?.();
+    if (entry) {
+      usedEntries = true;
+      await readEntry(entry, '');
+    }
+  }
+
+  if (!usedEntries) {
+    for (const f of Array.from(dataTransfer.files || [])) {
+      results.push({ file: f, relativeFolder: '' });
+    }
+  }
+  return results;
 }
 
 function getTypeCategory(name = '', mime = ''): Exclude<TypeCategory, 'all'> {
@@ -172,7 +267,12 @@ export default function Files() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [typeFilter, setTypeFilter] = useState<TypeCategory>('all');
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadStatusText, setUploadStatusText] = useState<string>('');
   const [isDragging, setIsDragging] = useState(false);
+  const [currentSubPath, setCurrentSubPath] = useState<string>('');
+  const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
 
   const {
     isDriveConnected: driveConnected,
@@ -261,7 +361,7 @@ export default function Files() {
   }, [searchInput, searchTerm, setSearchParams]);
 
   useEffect(() => {
-    const qFiles = query(collection(db, 'files'), orderBy('uploadedAt', 'desc'), limit(150));
+    const qFiles = query(collection(db, 'files'), orderBy('uploadedAt', 'desc'), limit(500));
     const unsubscribeFiles = onSnapshot(
       qFiles,
       (snapshot) => {
@@ -276,27 +376,126 @@ export default function Files() {
     return () => unsubscribeFiles();
   }, []);
 
-  const uploadFilesList = async (selectedFiles: File[]) => {
-    if (selectedFiles.length === 0) return;
+  const handleSelectDepartment = (dept: 'all' | DepartmentKey) => {
+    setSelectedDepartment(dept);
+    setCurrentSubPath('');
+  };
+
+  const ensureFirestoreFolderDocs = async (
+    deptKey: DepartmentKey,
+    fullRelativePath: string,
+    driveFolderId?: string
+  ) => {
+    const deptDef = DEPT_BY_KEY[deptKey];
+    const parts = normalizeFolderPath(fullRelativePath).split('/').filter(Boolean);
+    let prefix = '';
+    for (let idx = 0; idx < parts.length; idx++) {
+      const folderName = parts[idx];
+      const parentPath = prefix;
+      const fullPath = parentPath ? `${parentPath}/${folderName}` : folderName;
+      const alreadyExists = files.some(
+        (f) =>
+          f.isFolder === true &&
+          resolveFileDepartment(f) === deptKey &&
+          normalizeFolderPath(f.folderPath) === parentPath &&
+          String(f.name || '').toLowerCase() === folderName.toLowerCase()
+      );
+      if (!alreadyExists) {
+        await addDoc(collection(db, 'files'), {
+          name: folderName,
+          isFolder: true,
+          folderPath: parentPath,
+          fullPath,
+          department: deptKey,
+          departmentLabel: deptDef.label,
+          driveFolderId: idx === parts.length - 1 ? driveFolderId || '' : '',
+          type: 'application/vnd.google-apps.folder',
+          size: 0,
+          url: driveFolderId && idx === parts.length - 1 ? `https://drive.google.com/drive/folders/${driveFolderId}` : '',
+          uploadedBy: user?.uid || profile?.uid || 'unknown',
+          uploadedAt: new Date().toISOString(),
+          sourceType: 'App',
+          sourceTitle: `${deptDef.label} Folder`,
+          source: 'gdrive-central',
+        });
+      }
+      prefix = fullPath;
+    }
+  };
+
+  const handleCreateSubfolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newFolderName.trim().replace(/[\\/]+/g, '-');
+    if (!cleaned) {
+      toast.error('Please enter a folder name');
+      return;
+    }
     const targetDeptKey = activeUploadDepartment;
     const targetDeptDef = DEPT_BY_KEY[targetDeptKey];
+    const parentPath = normalizeFolderPath(currentSubPath);
+    const fullPath = parentPath ? `${parentPath}/${cleaned}` : cleaned;
+
+    setCreatingFolder(true);
+    try {
+      const driveFolderId = await ensureDriveFolderPath(targetDeptDef.driveFolderName, fullPath);
+      await ensureFirestoreFolderDocs(targetDeptKey, fullPath, driveFolderId);
+      setNewFolderName('');
+      setIsNewFolderOpen(false);
+      if (selectedDepartment === 'all') {
+        setSelectedDepartment(targetDeptKey);
+      }
+      toast.success(`Folder "${cleaned}" created inside ${targetDeptDef.label}`);
+    } catch (err: any) {
+      console.error('Create folder error:', err);
+      toast.error(err?.message || 'Failed to create folder');
+    } finally {
+      setCreatingFolder(false);
+    }
+  };
+
+  const uploadItemsList = async (items: UploadQueueItem[]) => {
+    if (items.length === 0) return;
+    const targetDeptKey = activeUploadDepartment;
+    const targetDeptDef = DEPT_BY_KEY[targetDeptKey];
+    const baseSubPath = normalizeFolderPath(currentSubPath);
+
     setUploading(true);
-    setUploadProgress(5);
+    setUploadProgress(3);
+    setUploadStatusText(`Preparing ${items.length} file(s)...`);
     let uploadedCount = 0;
+    const createdFolderPaths = new Set<string>();
 
     try {
-      const driveFolderId = await ensureDepartmentDriveFolderId(targetDeptDef.driveFolderName);
-
-      for (let i = 0; i < selectedFiles.length; i++) {
-        const file = selectedFiles[i];
-        if (file.size > 50 * 1024 * 1024) {
-          toast.error(`${file.name} exceeds 50MB limit`);
+      for (let i = 0; i < items.length; i++) {
+        const { file, relativeFolder } = items[i];
+        // Skip OS metadata junk files
+        if (file.name === '.DS_Store' || file.name === 'Thumbs.db') continue;
+        if (file.size > 100 * 1024 * 1024) {
+          toast.error(`${file.name} exceeds 100MB limit`);
           continue;
         }
 
+        const combinedFolderPath = normalizeFolderPath(
+          [baseSubPath, relativeFolder].filter(Boolean).join('/')
+        );
+
+        setUploadStatusText(
+          `Uploading ${i + 1}/${items.length}: ${file.name}`
+        );
+
+        const driveFolderId = await ensureDriveFolderPath(
+          targetDeptDef.driveFolderName,
+          combinedFolderPath
+        );
+
+        if (combinedFolderPath && !createdFolderPaths.has(combinedFolderPath)) {
+          createdFolderPaths.add(combinedFolderPath);
+          await ensureFirestoreFolderDocs(targetDeptKey, combinedFolderPath, driveFolderId);
+        }
+
         const result = await uploadToDrive(file, file.name, driveFolderId, (pct) => {
-          const overall = Math.round(((i + pct / 100) / selectedFiles.length) * 100);
-          setUploadProgress(Math.max(5, overall));
+          const overall = Math.round(((i + pct / 100) / items.length) * 100);
+          setUploadProgress(Math.max(3, overall));
         });
 
         const fileUrl =
@@ -306,6 +505,8 @@ export default function Files() {
 
         await addDoc(collection(db, 'files'), {
           name: file.name,
+          isFolder: false,
+          folderPath: combinedFolderPath,
           url: fileUrl,
           driveFileId: result.id || '',
           driveFolderId: driveFolderId || '',
@@ -316,7 +517,9 @@ export default function Files() {
           uploadedBy: user?.uid || profile?.uid || 'unknown',
           uploadedAt: new Date().toISOString(),
           sourceType: 'App',
-          sourceTitle: `${targetDeptDef.label} Folder`,
+          sourceTitle: combinedFolderPath
+            ? `${targetDeptDef.label} / ${combinedFolderPath}`
+            : `${targetDeptDef.label} Folder`,
           sourceId: `upload-${Date.now()}-${i}`,
           source: result.source || 'gdrive-central',
         });
@@ -326,8 +529,8 @@ export default function Files() {
       if (uploadedCount > 0) {
         toast.success(
           uploadedCount === 1
-            ? `File uploaded to ${targetDeptDef.label} folder!`
-            : `${uploadedCount} files uploaded to ${targetDeptDef.label} folder!`
+            ? `File uploaded to ${targetDeptDef.label}!`
+            : `${uploadedCount} files uploaded to ${targetDeptDef.label}!`
         );
       }
     } catch (err: any) {
@@ -336,13 +539,26 @@ export default function Files() {
     } finally {
       setUploading(false);
       setUploadProgress(null);
+      setUploadStatusText('');
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(e.target.files || []);
     if (e.target) e.target.value = '';
-    await uploadFilesList(selected);
+    await uploadItemsList(selected.map((file) => ({ file, relativeFolder: '' })));
+  };
+
+  const handleFolderUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = Array.from(e.target.files || []);
+    if (e.target) e.target.value = '';
+    const queue: UploadQueueItem[] = selected.map((file) => {
+      const rel = (file as any).webkitRelativePath || '';
+      const parts = String(rel).replace(/\\/g, '/').split('/').filter(Boolean);
+      const folderPart = parts.length > 1 ? parts.slice(0, -1).join('/') : '';
+      return { file, relativeFolder: normalizeFolderPath(folderPart) };
+    });
+    await uploadItemsList(queue);
   };
 
   const handleDeleteFile = async (file: any) => {
@@ -390,6 +606,7 @@ export default function Files() {
       general: 0,
     };
     for (const f of files) {
+      if (f.isFolder) continue;
       const dept = resolveFileDepartment(f);
       counts[dept] += 1;
       if (isAdmin || dept === myDepartment || dept === 'general') {
@@ -399,7 +616,7 @@ export default function Files() {
     return counts;
   }, [files, users, isAdmin, myDepartment]);
 
-  const roleScopedFiles = useMemo(() => {
+  const roleScopedItems = useMemo(() => {
     if (isAdmin) {
       if (selectedDepartment === 'all') return files;
       return files.filter((f) => resolveFileDepartment(f) === selectedDepartment);
@@ -407,6 +624,60 @@ export default function Files() {
     const targetDept = selectedDepartment === 'all' ? myDepartment : selectedDepartment;
     return files.filter((f) => resolveFileDepartment(f) === targetDept);
   }, [files, users, isAdmin, selectedDepartment, myDepartment]);
+
+  const roleScopedFiles = useMemo(
+    () => roleScopedItems.filter((f) => !f.isFolder),
+    [roleScopedItems]
+  );
+
+  // Direct child subfolders inside the currently active path
+  const currentSubfolders = useMemo(() => {
+    if (selectedDepartment === 'all' && isAdmin) return [];
+    const normCurrent = normalizeFolderPath(currentSubPath);
+    const map = new Map<
+      string,
+      { name: string; fullPath: string; fileCount: number; docId?: string; uploadedBy?: string }
+    >();
+
+    // 1. Explicit folder documents
+    for (const item of roleScopedItems) {
+      if (!item.isFolder) continue;
+      if (normalizeFolderPath(item.folderPath) !== normCurrent) continue;
+      const name = String(item.name || '').trim();
+      if (!name) continue;
+      const fullPath = normCurrent ? `${normCurrent}/${name}` : name;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { name, fullPath, fileCount: 0, docId: item.id, uploadedBy: item.uploadedBy });
+      }
+    }
+
+    // 2. Implicit subfolders inferred from file folderPath + count files inside each subfolder
+    for (const f of roleScopedFiles) {
+      const fp = normalizeFolderPath(f.folderPath);
+      if (!fp) continue;
+      if (normCurrent) {
+        if (!fp.startsWith(`${normCurrent}/`)) continue;
+        const rest = fp.slice(normCurrent.length + 1);
+        const childName = rest.split('/')[0];
+        if (!childName) continue;
+        const fullPath = `${normCurrent}/${childName}`;
+        const key = childName.toLowerCase();
+        const existing = map.get(key) || { name: childName, fullPath, fileCount: 0 };
+        existing.fileCount += 1;
+        map.set(key, existing);
+      } else {
+        const childName = fp.split('/')[0];
+        if (!childName) continue;
+        const key = childName.toLowerCase();
+        const existing = map.get(key) || { name: childName, fullPath: childName, fileCount: 0 };
+        existing.fileCount += 1;
+        map.set(key, existing);
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [roleScopedItems, roleScopedFiles, selectedDepartment, isAdmin, currentSubPath]);
 
   const stats = useMemo(() => {
     let fromTasks = 0;
@@ -422,7 +693,12 @@ export default function Files() {
 
   const filteredFiles = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
+    const normCurrent = normalizeFolderPath(currentSubPath);
     return roleScopedFiles.filter((file) => {
+      // When browsing inside a department folder without a search query, show files in currentSubPath only
+      if (!q && !(selectedDepartment === 'all' && isAdmin)) {
+        if (normalizeFolderPath(file.folderPath) !== normCurrent) return false;
+      }
       if (sourceFilter !== 'all') {
         const src = file.sourceType || 'App';
         if (sourceFilter === 'App') {
@@ -436,7 +712,7 @@ export default function Files() {
       }
       if (q) {
         const deptLabel = DEPT_BY_KEY[resolveFileDepartment(file)].label;
-        const haystack = [file.name, file.sourceTitle, deptLabel, getUserName(file.uploadedBy)]
+        const haystack = [file.name, file.folderPath, file.sourceTitle, deptLabel, getUserName(file.uploadedBy)]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -444,7 +720,7 @@ export default function Files() {
       }
       return true;
     });
-  }, [roleScopedFiles, searchTerm, sourceFilter, typeFilter, users]);
+  }, [roleScopedFiles, searchTerm, sourceFilter, typeFilter, users, currentSubPath, selectedDepartment, isAdmin]);
 
   if (loading) {
     return (
@@ -465,12 +741,12 @@ export default function Files() {
         if (activeTab === 'app') setIsDragging(true);
       }}
       onDragLeave={() => setIsDragging(false)}
-      onDrop={(e) => {
+      onDrop={async (e) => {
         e.preventDefault();
         setIsDragging(false);
         if (activeTab !== 'app' || uploading) return;
-        const dropped = Array.from(e.dataTransfer.files || []);
-        if (dropped.length > 0) uploadFilesList(dropped);
+        const items = await readDroppedEntries(e.dataTransfer);
+        if (items.length > 0) uploadItemsList(items);
       }}
     >
       {/* Clean SPX Header */}
@@ -533,12 +809,35 @@ export default function Files() {
             )}
           </div>
 
+          <button
+            type="button"
+            onClick={() => setIsNewFolderOpen((v) => !v)}
+            disabled={uploading}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-xl font-extrabold text-xs shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FolderPlus className="w-3.5 h-3.5 text-[#2098D0]" />
+            <span>New Folder</span>
+          </button>
+
+          <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-[#070D19] hover:bg-slate-800 text-white rounded-xl font-extrabold text-xs shadow-xs transition-colors cursor-pointer whitespace-nowrap">
+            <FolderUp className="w-3.5 h-3.5 text-[#5CC2F2]" />
+            <span>Upload Folder</span>
+            <input
+              type="file"
+              multiple
+              {...({ webkitdirectory: '', directory: '' } as any)}
+              className="hidden"
+              onChange={handleFolderUpload}
+              disabled={uploading}
+            />
+          </label>
+
           <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-[#2098D0] hover:bg-[#1982B3] text-white rounded-xl font-extrabold text-xs shadow-xs transition-colors cursor-pointer whitespace-nowrap">
             <Upload className="w-3.5 h-3.5" />
             <span>
               {uploading
                 ? `Uploading ${uploadProgress ?? 0}%`
-                : `Upload to ${DEPT_BY_KEY[activeUploadDepartment].label}`}
+                : `Upload Files`}
             </span>
             <input
               type="file"
@@ -555,8 +854,8 @@ export default function Files() {
       {uploadProgress !== null && (
         <div className="bg-white rounded-xl border border-sky-200 p-3 space-y-1.5 shadow-2xs">
           <div className="flex justify-between text-xs font-bold text-[#116b96]">
-            <span>Uploading to Google Drive Vault...</span>
-            <span>{uploadProgress}%</span>
+            <span className="truncate">{uploadStatusText || 'Uploading to Google Drive Vault...'}</span>
+            <span className="shrink-0 ml-2">{uploadProgress}%</span>
           </div>
           <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
             <div
@@ -565,6 +864,52 @@ export default function Files() {
             />
           </div>
         </div>
+      )}
+
+      {/* Inline New Folder Bar */}
+      {isNewFolderOpen && activeTab === 'app' && (
+        <form
+          onSubmit={handleCreateSubfolder}
+          className="bg-white rounded-2xl border border-[#2098D0]/40 p-3.5 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+        >
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-700 shrink-0">
+            <FolderPlus className="w-4 h-4 text-[#2098D0]" />
+            <span>
+              New folder in{' '}
+              <span className="text-[#116b96]">
+                {DEPT_BY_KEY[activeUploadDepartment].label}
+                {currentSubPath ? ` / ${currentSubPath}` : ''}
+              </span>
+            </span>
+          </div>
+          <input
+            type="text"
+            autoFocus
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            placeholder="e.g. SPX_SMPS_Rev2, Gerbers, OTA_Builds..."
+            className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-[#2098D0]"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={creatingFolder || !newFolderName.trim()}
+              className="px-4 py-2 rounded-xl bg-[#2098D0] hover:bg-[#1982B3] text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer"
+            >
+              {creatingFolder ? 'Creating...' : 'Create Folder'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsNewFolderOpen(false);
+                setNewFolderName('');
+              }}
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
 
       {activeTab === 'drive' && isAdmin ? (
@@ -608,7 +953,10 @@ export default function Files() {
               </div>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-[#116b96] border border-sky-200/70">
                 <Folder className="w-3.5 h-3.5" />
-                <span>Upload Target: {DEPT_BY_KEY[activeUploadDepartment].label}</span>
+                <span>
+                  Upload Target: {DEPT_BY_KEY[activeUploadDepartment].label}
+                  {currentSubPath ? ` / ${currentSubPath}` : ''}
+                </span>
               </span>
             </div>
 
@@ -616,7 +964,7 @@ export default function Files() {
               {isAdmin && (
                 <button
                   type="button"
-                  onClick={() => setSelectedDepartment('all')}
+                  onClick={() => handleSelectDepartment('all')}
                   className={`text-left rounded-xl p-3 border transition-all cursor-pointer flex items-center gap-3 ${
                     selectedDepartment === 'all'
                       ? 'bg-[#070D19] text-white border-[#070D19] shadow-xs'
@@ -646,7 +994,7 @@ export default function Files() {
                   <button
                     key={dept.key}
                     type="button"
-                    onClick={() => setSelectedDepartment(dept.key)}
+                    onClick={() => handleSelectDepartment(dept.key)}
                     className={`text-left rounded-xl p-3 border transition-all cursor-pointer flex items-center gap-3 ${
                       active
                         ? 'bg-[#070D19] text-white border-[#070D19] shadow-xs'
@@ -788,7 +1136,99 @@ export default function Files() {
           {/* Drag & Drop Highlight Banner */}
           {isDragging && (
             <div className="p-8 rounded-2xl border-2 border-dashed border-[#2098D0] bg-sky-50/70 text-center text-sm font-extrabold text-[#116b96]">
-              Drop files anywhere to upload directly to the {DEPT_BY_KEY[activeUploadDepartment].label} folder
+              Drop files or entire folders anywhere to upload into {DEPT_BY_KEY[activeUploadDepartment].label}
+              {currentSubPath ? ` / ${currentSubPath}` : ''} (all file types supported)
+            </div>
+          )}
+
+          {/* Breadcrumb & Subfolders Inside Active Department */}
+          {!(selectedDepartment === 'all' && isAdmin) && (currentSubPath || currentSubfolders.length > 0) && (
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 shadow-2xs space-y-3">
+              {/* Breadcrumb */}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+                {currentSubPath && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const parts = currentSubPath.split('/').filter(Boolean);
+                      parts.pop();
+                      setCurrentSubPath(parts.join('/'));
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 mr-1 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCurrentSubPath('')}
+                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                    !currentSubPath ? 'bg-sky-50 text-[#116b96]' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {DEPT_BY_KEY[activeUploadDepartment].label}
+                </button>
+                {currentSubPath
+                  .split('/')
+                  .filter(Boolean)
+                  .map((seg, idx, arr) => {
+                    const targetPath = arr.slice(0, idx + 1).join('/');
+                    const isLast = idx === arr.length - 1;
+                    return (
+                      <React.Fragment key={targetPath}>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                        <button
+                          type="button"
+                          onClick={() => setCurrentSubPath(targetPath)}
+                          className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                            isLast ? 'bg-sky-50 text-[#116b96]' : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {seg}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+              </div>
+
+              {/* Subfolder Cards */}
+              {currentSubfolders.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                  {currentSubfolders.map((sf) => (
+                    <div
+                      key={sf.fullPath}
+                      className="group flex items-center justify-between gap-2 p-3 rounded-xl border border-slate-200/80 bg-slate-50/70 hover:bg-sky-50/60 hover:border-[#2098D0]/40 transition-all"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setCurrentSubPath(sf.fullPath)}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span className="w-9 h-9 rounded-lg bg-[#2098D0]/10 text-[#2098D0] flex items-center justify-center shrink-0">
+                          <Folder className="w-4.5 h-4.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 truncate">{sf.name}</div>
+                          <div className="text-[10px] font-semibold text-slate-500">
+                            {sf.fileCount} {sf.fileCount === 1 ? 'file' : 'files'}
+                          </div>
+                        </div>
+                      </button>
+                      {sf.docId && (isAdmin || sf.uploadedBy === (profile?.uid || user?.uid)) && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFile({ id: sf.docId, uploadedBy: sf.uploadedBy })}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                          title="Delete empty folder entry"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
