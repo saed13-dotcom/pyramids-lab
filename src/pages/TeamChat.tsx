@@ -1154,18 +1154,42 @@ export default function TeamChat() {
     }
   };
 
+  const normalizeReactionsToEmojiMap = (
+    raw?: Record<string, string[]>
+  ): Array<[string, string[]]> => {
+    const byEmoji: Record<string, Set<string>> = {};
+    for (const [key, list] of Object.entries(raw || {})) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      // New secure Firestore schema: reactions[uid] = [emoji1, emoji2, ...]
+      if (/^[a-zA-Z0-9_-]{12,}$/.test(key)) {
+        for (const em of list) {
+          if (!em) continue;
+          if (!byEmoji[em]) byEmoji[em] = new Set();
+          byEmoji[em].add(key);
+        }
+      } else {
+        // Legacy schema: reactions[emoji] = [uid1, uid2, ...]
+        if (!byEmoji[key]) byEmoji[key] = new Set();
+        for (const u of list) {
+          if (u) byEmoji[key].add(u);
+        }
+      }
+    }
+    return Object.entries(byEmoji).map(([em, set]) => [em, Array.from(set)]);
+  };
+
   const handleToggleReaction = async (msg: ChatMessage, emoji: string) => {
     if (!myUid) return;
     setEmojiPickerMsgId(null);
     const current = { ...(msg.reactions || {}) };
-    const existingList = Array.isArray(current[emoji]) ? [...current[emoji]] : [];
-    const idx = existingList.indexOf(myUid);
+    const myEmojis = Array.isArray(current[myUid]) ? [...current[myUid]] : [];
+    const idx = myEmojis.indexOf(emoji);
     const adding = idx < 0;
-    if (idx >= 0) existingList.splice(idx, 1);
-    else existingList.push(myUid);
+    if (idx >= 0) myEmojis.splice(idx, 1);
+    else if (myEmojis.length < 10) myEmojis.push(emoji);
 
-    if (existingList.length === 0) delete current[emoji];
-    else current[emoji] = existingList;
+    if (myEmojis.length === 0) delete current[myUid];
+    else current[myUid] = myEmojis;
 
     if (adding && soundEnabled) playReactionSound();
 
@@ -2218,9 +2242,7 @@ export default function TeamChat() {
                 const fileAtts = (msg.attachments || []).filter(
                   (a): a is ChatFileAttachment => a.kind === 'file'
                 );
-                const reactionEntries = Object.entries(msg.reactions || {}).filter(
-                  ([, uids]) => Array.isArray(uids) && uids.length > 0
-                );
+                const reactionEntries = normalizeReactionsToEmojiMap(msg.reactions);
                 const isHighlighted = highlightedMsgId === msg.id;
 
                 return (
