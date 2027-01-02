@@ -43,10 +43,14 @@ async function uploadDirectlyToGoogleDrive(
   filename: string,
   folderId?: string,
   accessToken?: string,
-  progressCb?: (progress: number) => void
+  progressCb?: (progress: number) => void,
+  signal?: AbortSignal
 ) {
   if (!accessToken) {
     throw new Error('Missing Google Drive access token');
+  }
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Upload cancelled'), { name: 'AbortError' });
   }
 
   const metadata: any = { name: filename };
@@ -69,6 +73,7 @@ async function uploadDirectlyToGoogleDrive(
           'X-Upload-Content-Length': String(file.size),
         },
         body: JSON.stringify(metadata),
+        signal,
       }
     );
     if (!initRes.ok) {
@@ -81,6 +86,14 @@ async function uploadDirectlyToGoogleDrive(
 
     return await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
+      const onAbort = () => xhr.abort();
+      if (signal) {
+        if (signal.aborted) {
+          reject(Object.assign(new Error('Upload cancelled'), { name: 'AbortError' }));
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
       xhr.open('PUT', uploadUrl, true);
       xhr.setRequestHeader('Content-Type', mediaType);
       if (progressCb) {
@@ -90,7 +103,12 @@ async function uploadDirectlyToGoogleDrive(
           }
         };
       }
+      xhr.onabort = () => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(Object.assign(new Error('Upload cancelled'), { name: 'AbortError' }));
+      };
       xhr.onload = () => {
+        signal?.removeEventListener('abort', onAbort);
         if (xhr.status >= 200 && xhr.status < 300) {
           if (progressCb) progressCb(100);
           const data = safeParseJson(xhr.responseText) || {};
@@ -106,7 +124,10 @@ async function uploadDirectlyToGoogleDrive(
           reject(new Error(`Resumable Drive upload failed (${xhr.status})`));
         }
       };
-      xhr.onerror = () => reject(new Error('Network error during resumable Drive upload'));
+      xhr.onerror = () => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(new Error('Network error during resumable Drive upload'));
+      };
       xhr.send(file);
     });
   }
@@ -145,6 +166,7 @@ async function uploadDirectlyToGoogleDrive(
         'Content-Type': `multipart/related; boundary=${boundary}`,
       },
       body: combined,
+      signal,
     }
   );
 
@@ -176,10 +198,17 @@ async function uploadDirectlyToGoogleDrive(
 async function uploadToLocalWorkspaceStorage(
   file: File | Blob,
   filename: string,
-  progressCb?: (progress: number) => void
+  progressCb?: (progress: number) => void,
+  signal?: AbortSignal
 ) {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Upload cancelled'), { name: 'AbortError' });
+  }
   if (progressCb) progressCb(30);
   const dataUrl = await fileToDataUrl(file);
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Upload cancelled'), { name: 'AbortError' });
+  }
   if (progressCb) progressCb(70);
 
   const res = await fetch('/api/upload-file', {
@@ -187,6 +216,7 @@ async function uploadToLocalWorkspaceStorage(
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: filename, dataUrl }),
+    signal,
   });
 
   if (progressCb) progressCb(100);
@@ -219,11 +249,23 @@ async function uploadViaServerXhr(
   file: File | Blob,
   effectiveFileName: string,
   folderId: string | undefined,
-  progressCb?: (progress: number) => void
+  progressCb?: (progress: number) => void,
+  signal?: AbortSignal
 ): Promise<any> {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Upload cancelled'), { name: 'AbortError' });
+  }
   const authHeaders = await getDriveAuthHeadersAsync();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    if (signal) {
+      if (signal.aborted) {
+        reject(Object.assign(new Error('Upload cancelled'), { name: 'AbortError' }));
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     const formData = new FormData();
 
     formData.append('file', file, effectiveFileName);
@@ -249,7 +291,13 @@ async function uploadViaServerXhr(
       };
     }
 
+    xhr.onabort = () => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(Object.assign(new Error('Upload cancelled'), { name: 'AbortError' }));
+    };
+
     xhr.onload = () => {
+      signal?.removeEventListener('abort', onAbort);
       const contentType = xhr.getResponseHeader('content-type');
       const rawText = xhr.responseText || '';
 
@@ -277,6 +325,7 @@ async function uploadViaServerXhr(
     };
 
     xhr.onerror = () => {
+      signal?.removeEventListener('abort', onAbort);
       reject(new Error('Network error connecting to Drive upload server'));
     };
 
@@ -288,7 +337,8 @@ export const uploadToDrive = async (
   file: File | Blob,
   arg2?: string | ((progress: number) => void),
   folderId?: string,
-  onProgress?: (progress: number) => void
+  onProgress?: (progress: number) => void,
+  signal?: AbortSignal
 ): Promise<any> => {
   let filename: string | undefined = undefined;
   let progressCb: ((progress: number) => void) | undefined = onProgress;
@@ -313,23 +363,27 @@ export const uploadToDrive = async (
         effectiveFileName,
         folderId,
         tokenStr,
-        progressCb
+        progressCb,
+        signal
       );
     } catch (directErr: any) {
+      if (directErr?.name === 'AbortError' || signal?.aborted) throw directErr;
       console.warn('Direct Drive upload failed, falling back to server upload:', directErr?.message || directErr);
     }
   }
 
   // 2. Try server-side /api/drive/upload (supports centralized tokens and local archive)
   try {
-    return await uploadViaServerXhr(file, effectiveFileName, folderId, progressCb);
+    return await uploadViaServerXhr(file, effectiveFileName, folderId, progressCb, signal);
   } catch (serverErr: any) {
+    if (serverErr?.name === 'AbortError' || signal?.aborted) throw serverErr;
     console.warn('Server Drive upload unavailable, trying local workspace fallback:', serverErr?.message || serverErr);
 
     // 3. Final fallback: JSON-based /api/upload-file local storage
     try {
-      return await uploadToLocalWorkspaceStorage(file, effectiveFileName, progressCb);
+      return await uploadToLocalWorkspaceStorage(file, effectiveFileName, progressCb, signal);
     } catch (localErr: any) {
+      if (localErr?.name === 'AbortError' || signal?.aborted) throw localErr;
       if (serverErr?.message === 'PROXY_COOKIE_CHECK') {
         throw new Error(
           'Your browser preview session cookie needs to be refreshed. Please reload the page or click "Reconnect Drive" to upload directly to Google Drive.'

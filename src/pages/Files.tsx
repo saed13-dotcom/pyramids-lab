@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   collection,
@@ -33,6 +33,9 @@ import {
   FolderUp,
   ChevronRight,
   ArrowLeft,
+  Pause,
+  Play,
+  Square,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useUsers } from '../contexts/AppDataContext';
@@ -268,6 +271,9 @@ export default function Files() {
   const [typeFilter, setTypeFilter] = useState<TypeCategory>('all');
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadStatusText, setUploadStatusText] = useState<string>('');
+  const [isUploadPaused, setIsUploadPaused] = useState(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const uploadPausedRef = useRef<boolean>(false);
   const [isDragging, setIsDragging] = useState(false);
   const [currentSubPath, setCurrentSubPath] = useState<string>('');
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
@@ -453,20 +459,50 @@ export default function Files() {
     }
   };
 
+  const handleTogglePauseUpload = () => {
+    const next = !uploadPausedRef.current;
+    uploadPausedRef.current = next;
+    setIsUploadPaused(next);
+    if (next) {
+      setUploadStatusText((prev) => (prev.startsWith('Paused:') ? prev : `Paused: ${prev}`));
+    }
+  };
+
+  const handleCancelUpload = () => {
+    uploadPausedRef.current = false;
+    setIsUploadPaused(false);
+    uploadAbortRef.current?.abort();
+  };
+
   const uploadItemsList = async (items: UploadQueueItem[]) => {
     if (items.length === 0) return;
     const targetDeptKey = activeUploadDepartment;
     const targetDeptDef = DEPT_BY_KEY[targetDeptKey];
     const baseSubPath = normalizeFolderPath(currentSubPath);
 
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    uploadPausedRef.current = false;
+    setIsUploadPaused(false);
+
     setUploading(true);
     setUploadProgress(3);
     setUploadStatusText(`Preparing ${items.length} file(s)...`);
     let uploadedCount = 0;
+    let wasCancelled = false;
     const createdFolderPaths = new Set<string>();
 
     try {
       for (let i = 0; i < items.length; i++) {
+        // Wait while paused between files, unless cancelled
+        while (uploadPausedRef.current && !controller.signal.aborted) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        if (controller.signal.aborted) {
+          wasCancelled = true;
+          break;
+        }
+
         const { file, relativeFolder } = items[i];
         // Skip OS metadata junk files
         if (file.name === '.DS_Store' || file.name === 'Thumbs.db') continue;
@@ -488,15 +524,26 @@ export default function Files() {
           combinedFolderPath
         );
 
+        if (controller.signal.aborted) {
+          wasCancelled = true;
+          break;
+        }
+
         if (combinedFolderPath && !createdFolderPaths.has(combinedFolderPath)) {
           createdFolderPaths.add(combinedFolderPath);
           await ensureFirestoreFolderDocs(targetDeptKey, combinedFolderPath, driveFolderId);
         }
 
-        const result = await uploadToDrive(file, file.name, driveFolderId, (pct) => {
-          const overall = Math.round(((i + pct / 100) / items.length) * 100);
-          setUploadProgress(Math.max(3, overall));
-        });
+        const result = await uploadToDrive(
+          file,
+          file.name,
+          driveFolderId,
+          (pct) => {
+            const overall = Math.round(((i + pct / 100) / items.length) * 100);
+            setUploadProgress(Math.max(3, overall));
+          },
+          controller.signal
+        );
 
         const fileUrl =
           result.source === 'workspace-local'
@@ -526,7 +573,14 @@ export default function Files() {
         uploadedCount++;
       }
 
-      if (uploadedCount > 0) {
+      if (wasCancelled) {
+        toast(
+          uploadedCount > 0
+            ? `Upload cancelled (${uploadedCount} file(s) uploaded before stopping).`
+            : 'Upload cancelled.',
+          { icon: '⏹️' }
+        );
+      } else if (uploadedCount > 0) {
         toast.success(
           uploadedCount === 1
             ? `File uploaded to ${targetDeptDef.label}!`
@@ -534,9 +588,21 @@ export default function Files() {
         );
       }
     } catch (err: any) {
-      console.error('Upload error:', err);
-      toast.error('Upload failed: ' + (err?.message || 'Error'));
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        toast(
+          uploadedCount > 0
+            ? `Upload cancelled (${uploadedCount} file(s) uploaded before stopping).`
+            : 'Upload cancelled.',
+          { icon: '⏹️' }
+        );
+      } else {
+        console.error('Upload error:', err);
+        toast.error('Upload failed: ' + (err?.message || 'Error'));
+      }
     } finally {
+      uploadAbortRef.current = null;
+      uploadPausedRef.current = false;
+      setIsUploadPaused(false);
       setUploading(false);
       setUploadProgress(null);
       setUploadStatusText('');
@@ -850,16 +916,40 @@ export default function Files() {
         </div>
       </header>
 
-      {/* Upload Progress Bar */}
+      {/* Upload Progress Bar with Pause/Resume & Cancel Controls */}
       {uploadProgress !== null && (
-        <div className="bg-white rounded-xl border border-sky-200 p-3 space-y-1.5 shadow-2xs">
-          <div className="flex justify-between text-xs font-bold text-[#116b96]">
-            <span className="truncate">{uploadStatusText || 'Uploading to Google Drive Vault...'}</span>
-            <span className="shrink-0 ml-2">{uploadProgress}%</span>
+        <div className="bg-white rounded-2xl border border-sky-200 p-3.5 space-y-2 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#116b96]">
+            <span className="truncate flex-1 min-w-0">
+              {isUploadPaused
+                ? 'Paused — click Resume to continue uploading remaining files'
+                : uploadStatusText || 'Uploading to Google Drive Vault...'}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="tabular-nums mr-1">{uploadProgress}%</span>
+              <button
+                type="button"
+                onClick={handleTogglePauseUpload}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                title={isUploadPaused ? 'Resume upload queue' : 'Pause after current file'}
+              >
+                {isUploadPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                <span>{isUploadPaused ? 'Resume' : 'Pause'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelUpload}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold transition-colors cursor-pointer"
+                title="Cancel upload immediately"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Cancel</span>
+              </button>
+            </div>
           </div>
           <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
             <div
-              className="h-full bg-[#2098D0] transition-all duration-200"
+              className={`h-full transition-all duration-200 ${isUploadPaused ? 'bg-amber-400' : 'bg-[#2098D0]'}`}
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
