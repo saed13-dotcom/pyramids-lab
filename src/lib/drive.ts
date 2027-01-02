@@ -53,10 +53,67 @@ async function uploadDirectlyToGoogleDrive(
   if (folderId && folderId !== 'root' && !folderId.startsWith('local-')) {
     metadata.parents = [folderId];
   }
+  const mediaType = (file as any).type || 'application/octet-stream';
+
+  // For files > 10 MB (up to 2 GB), use Google Drive Resumable Upload to avoid buffering in JS memory
+  if (file.size > 10 * 1024 * 1024) {
+    if (progressCb) progressCb(5);
+    const initRes = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink,thumbnailLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': mediaType,
+          'X-Upload-Content-Length': String(file.size),
+        },
+        body: JSON.stringify(metadata),
+      }
+    );
+    if (!initRes.ok) {
+      throw new Error(`Resumable upload init failed (${initRes.status})`);
+    }
+    const uploadUrl = initRes.headers.get('Location');
+    if (!uploadUrl) {
+      throw new Error('Missing Google Drive resumable upload URL');
+    }
+
+    return await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', uploadUrl, true);
+      xhr.setRequestHeader('Content-Type', mediaType);
+      if (progressCb) {
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            progressCb(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (progressCb) progressCb(100);
+          const data = safeParseJson(xhr.responseText) || {};
+          resolve({
+            id: data.id,
+            name: data.name || filename,
+            webViewLink: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view`,
+            thumbnailLink: data.thumbnailLink,
+            url: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view`,
+            source: 'google-drive-direct',
+          });
+        } else {
+          reject(new Error(`Resumable Drive upload failed (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during resumable Drive upload'));
+      xhr.send(file);
+    });
+  }
+
   const boundary = 'sp_direct_boundary_' + Date.now();
   const delimiter = `\r\n--${boundary}\r\n`;
   const closeDelimiter = `\r\n--${boundary}--`;
-  const mediaType = (file as any).type || 'application/octet-stream';
 
   const metadataPart =
     delimiter +

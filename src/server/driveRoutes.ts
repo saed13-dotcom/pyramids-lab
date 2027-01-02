@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import type express from 'express';
@@ -1060,11 +1061,19 @@ export function registerDriveRoutes(
   });
 
   const upload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max per file
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, os.tmpdir()),
+      filename: (_req, file, cb) =>
+        cb(null, `spx-up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${path.extname(file.originalname || '')}`),
+    }),
+    limits: { fileSize: 2 * 1024 * 1024 * 1024 }, // 2 GB max per file (disk-streamed, low RAM)
   });
   app.post('/api/drive/upload', upload.single('file'), async (req, res) => {
+    const tempFilePath = req.file?.path;
     try {
+      if (!req.file || !tempFilePath) {
+        return res.status(400).json({ error: 'No file uploaded' });
+      }
       const tokenStr = await resolveGoogleAccessToken(req);
       const folderId =
         req.body?.folderId || req.body?.parentId || req.query?.folderId || req.query?.parentId;
@@ -1075,18 +1084,18 @@ export function registerDriveRoutes(
         (typeof folderId === 'string' && folderId.startsWith('local-'))
       ) {
         const uploadsDir = ensureLocalUploadsDir();
-        const fileExt = path.extname(req.file?.originalname || '') || '.pdf';
+        const fileExt = path.extname(req.file.originalname || '') || '.bin';
         const safeName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}${fileExt}`;
         const filePath = path.join(uploadsDir, safeName);
-        fs.writeFileSync(filePath, req.file!.buffer);
+        fs.copyFileSync(tempFilePath, filePath);
         const fileUrl = `/uploads/${safeName}`;
         return res.json({
           id: `local-${Date.now()}`,
           url: fileUrl,
           webViewLink: fileUrl,
           thumbnailLink: fileUrl,
-          name: req.file?.originalname,
-          size: req.file?.size,
+          name: req.file.originalname,
+          size: req.file.size,
           uploadedAt: new Date().toISOString(),
           source: 'workspace-local',
           warning: 'Stored in workspace storage archive (Drive unauthenticated)',
@@ -1094,44 +1103,54 @@ export function registerDriveRoutes(
       }
 
       const metadata: any = {
-        name: req.file?.originalname,
+        name: req.file.originalname,
       };
       const effectiveFolderId = resolveEffectiveFolderId(folderId);
       if (effectiveFolderId && effectiveFolderId !== 'root') {
         metadata.parents = [effectiveFolderId];
       }
 
-      const boundary = 'foo_bar_baz';
-      const delimiter = `\r\n--${boundary}\r\n`;
-      const closeDelimiter = `\r\n--${boundary}--`;
+      const mediaType = req.file.mimetype || 'application/octet-stream';
 
-      const mediaType = req.file?.mimetype || 'application/octet-stream';
-      const metadataPart =
-        delimiter +
-        'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
-        JSON.stringify(metadata);
-
-      const mediaPartHeader = delimiter + `Content-Type: ${mediaType}\r\n\r\n`;
-
-      const bodyBuffer = Buffer.concat([
-        Buffer.from(metadataPart, 'utf-8'),
-        Buffer.from(mediaPartHeader, 'utf-8'),
-        req.file!.buffer,
-        Buffer.from(closeDelimiter, 'utf-8'),
-      ]);
-
-      const googleRes = await fetch(
-        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink,thumbnailLink',
+      // Initiate Google Drive Resumable Upload session and stream from disk (handles up to 2 GB cleanly)
+      const initRes = await fetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,webViewLink,thumbnailLink',
         {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${tokenStr}`,
-            'Content-Type': `multipart/related; boundary=${boundary}`,
-            'Content-Length': bodyBuffer.length.toString(),
+            'Content-Type': 'application/json; charset=UTF-8',
+            'X-Upload-Content-Type': mediaType,
+            'X-Upload-Content-Length': String(req.file.size),
           },
-          body: bodyBuffer,
+          body: JSON.stringify(metadata),
         }
       );
+
+      if (!initRes.ok) {
+        const errTxt = await initRes.text().catch(() => '');
+        return res.status(initRes.status).json({
+          error: `Google Drive upload init failed (${initRes.status})`,
+          details: errTxt,
+          isAuthError: initRes.status === 401 || initRes.status === 403,
+        });
+      }
+
+      const uploadUrl = initRes.headers.get('location');
+      if (!uploadUrl) {
+        return res.status(502).json({ error: 'Missing Google Drive resumable upload location' });
+      }
+
+      const stream = fs.createReadStream(tempFilePath);
+      const googleRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': mediaType,
+          'Content-Length': String(req.file.size),
+        },
+        body: stream as any,
+        duplex: 'half',
+      } as any);
 
       if (!googleRes.ok) {
         const errText = await googleRes.text();
@@ -1143,10 +1162,10 @@ export function registerDriveRoutes(
           '- saving to local workspace storage'
         );
         const uploadsDir = ensureLocalUploadsDir();
-        const fileExt = path.extname(req.file?.originalname || '') || '.pdf';
+        const fileExt = path.extname(req.file?.originalname || '') || '.bin';
         const safeName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}${fileExt}`;
         const filePath = path.join(uploadsDir, safeName);
-        fs.writeFileSync(filePath, req.file!.buffer);
+        fs.copyFileSync(tempFilePath, filePath);
         const fileUrl = `/uploads/${safeName}`;
         return res.json({
           id: `local-${Date.now()}`,
@@ -1175,6 +1194,10 @@ export function registerDriveRoutes(
     } catch (error: any) {
       console.error('Drive Upload Error:', error.message);
       res.status(500).json({ error: 'Failed to upload file', details: error.message });
+    } finally {
+      if (tempFilePath) {
+        fs.unlink(tempFilePath, () => {});
+      }
     }
   });
 
