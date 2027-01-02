@@ -231,6 +231,7 @@ export default function TeamChat() {
   const [showMobileTools, setShowMobileTools] = useState(false);
   const [showToolsPopover, setShowToolsPopover] = useState(false);
   const [showSearchBar, setShowSearchBar] = useState(false);
+  const [showFiltersBar, setShowFiltersBar] = useState(false);
   const [pinnedBannerIndex, setPinnedBannerIndex] = useState(0);
   const [profileModalMember, setProfileModalMember] = useState<any | null>(null);
   const [isDarkChat, setIsDarkChat] = useState<boolean>(() => {
@@ -1571,139 +1572,165 @@ export default function TeamChat() {
   const otherUnreadCount = Math.max(0, totalUnread - (unreadByThread[activeThreadId] || 0));
 
   return (
-    <div className="h-[calc(100dvh-7.1rem)] lg:h-[calc(100vh-7.25rem)] min-h-[480px] flex bg-white rounded-none lg:rounded-2xl border-0 lg:border border-slate-200/90 shadow-none lg:shadow-sm overflow-hidden relative">
-      {/* Left Channel + DM Rail (Full-screen list view on mobile when mobileView === 'list') */}
+    <div
+      className={cn(
+        'h-[calc(100dvh-7.1rem)] lg:h-[calc(100vh-7.25rem)] min-h-[480px] flex rounded-none lg:rounded-[22px] border-0 lg:border overflow-hidden relative transition-colors',
+        isDarkChat
+          ? 'bg-[#000000] border-white/[0.1] shadow-[0_12px_40px_rgba(0,0,0,0.45)]'
+          : 'bg-white border-black/[0.08] shadow-[0_8px_30px_rgba(0,0,0,0.04)]'
+      )}
+    >
+      {/* Left Channel + DM Rail (Apple macOS Sidebar) */}
       <aside
         className={cn(
-          'shrink-0 bg-[#070D19] text-slate-200 flex-col border-r border-slate-800/90 z-30',
-          'w-full md:w-64 lg:w-72',
+          'shrink-0 flex-col border-r z-30 transition-colors',
+          'w-full md:w-64 lg:w-[272px]',
+          isDarkChat
+            ? 'bg-[#161618] text-[#F5F5F7] border-white/[0.08]'
+            : 'bg-[#F5F5F7] text-[#1D1D1F] border-black/[0.06]',
           mobileView === 'list' ? 'flex' : 'hidden md:flex'
         )}
       >
-        <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center justify-between bg-gradient-to-r from-[#0B1426] to-[#070D19]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#2098D0]/20 border border-[#2098D0]/40 flex items-center justify-center text-[#38BDF8] shadow-inner">
-              <MessageSquare className="w-4 h-4" />
-            </div>
-            <div>
-              <h1 className="text-xs font-extrabold text-white tracking-tight">SPX Team Chat</h1>
-              <p className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                {onlineCount} online • {activeMembers.length} active
-              </p>
-            </div>
+        <div
+          className={cn(
+            'px-4 h-14 border-b flex items-center justify-between shrink-0',
+            isDarkChat ? 'border-white/[0.08]' : 'border-black/[0.06]'
+          )}
+        >
+          <div>
+            <h1 className={cn('text-[15px] font-semibold tracking-tight', isDarkChat ? 'text-white' : 'text-[#1D1D1F]')}>
+              Messages
+            </h1>
+            <p className={cn('text-[11px] font-medium', isDarkChat ? 'text-[#8E8E93]' : 'text-[#86868B]')}>
+              {onlineCount} online · {activeMembers.length} team
+            </p>
           </div>
           {totalUnread > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
-              {totalUnread > 99 ? '99+' : totalUnread} unread
+            <span className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-semibold bg-[#0071E3] text-white inline-flex items-center justify-center">
+              {totalUnread > 99 ? '99+' : totalUnread}
             </span>
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-5">
+        <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
+          {/* Search Input */}
+          <div className="relative px-0.5">
+            <Search
+              className={cn(
+                'w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none',
+                isDarkChat ? 'text-[#8E8E93]' : 'text-[#86868B]'
+              )}
+            />
+            <input
+              type="text"
+              value={memberSearch}
+              onChange={(e) => setMemberSearch(e.target.value)}
+              placeholder="Search"
+              className={cn(
+                'w-full pl-8 pr-3 py-1.5 rounded-full text-xs focus:outline-none transition-colors',
+                isDarkChat
+                  ? 'bg-white/[0.08] text-white placeholder-[#8E8E93] focus:bg-white/[0.12]'
+                  : 'bg-black/[0.05] text-[#1D1D1F] placeholder-[#86868B] focus:bg-black/[0.07]'
+              )}
+            />
+          </div>
+
           {/* Main Channel */}
           <div>
-            <p className="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1.5">
-              Main Channel
+            <p
+              className={cn(
+                'px-2.5 text-[11px] font-semibold tracking-tight mb-1.5',
+                isDarkChat ? 'text-[#8E8E93]' : 'text-[#86868B]'
+              )}
+            >
+              Workspace
             </p>
             <button
               type="button"
               onClick={() => switchThread(LAB_FEED_THREAD_ID)}
               className={cn(
-                'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition-all cursor-pointer group',
+                'w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer',
                 activeThreadId === LAB_FEED_THREAD_ID
-                  ? 'bg-gradient-to-r from-[#2098D0]/25 to-[#2098D0]/10 text-white border border-[#2098D0]/45 shadow-sm'
-                  : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
+                  ? 'bg-[#0071E3] text-white'
+                  : isDarkChat
+                    ? 'text-[#F5F5F7] hover:bg-white/[0.06]'
+                    : 'text-[#1D1D1F] hover:bg-black/[0.04]'
               )}
             >
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
                   className={cn(
-                    'w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors',
+                    'w-8 h-8 rounded-full flex items-center justify-center shrink-0',
                     activeThreadId === LAB_FEED_THREAD_ID
-                      ? 'bg-[#2098D0] text-white'
-                      : 'bg-slate-800 text-[#38BDF8]'
+                      ? 'bg-white/20 text-white'
+                      : isDarkChat
+                        ? 'bg-white/[0.08] text-[#F5F5F7]'
+                        : 'bg-black/[0.06] text-[#1D1D1F]'
                   )}
                 >
                   <Hash className="w-4 h-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-1">
-                    <p className="text-xs font-bold truncate">Lab Feed</p>
+                    <p className="text-[13px] font-semibold truncate">Lab Feed</p>
                     {labFeedLastMsg?.createdAt && (
-                      <span className="text-[9px] text-slate-400 shrink-0">
+                      <span
+                        className={cn(
+                          'text-[10px] shrink-0',
+                          activeThreadId === LAB_FEED_THREAD_ID
+                            ? 'text-white/80'
+                            : isDarkChat
+                              ? 'text-[#8E8E93]'
+                              : 'text-[#86868B]'
+                        )}
+                      >
                         {formatChatTime(labFeedLastMsg.createdAt)}
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] text-slate-400 truncate">
-                    {labFeedLastMsg?.text ? labFeedLastMsg.text.slice(0, 42) : 'All products • P0 • Files'}
+                  <p
+                    className={cn(
+                      'text-[11px] truncate',
+                      activeThreadId === LAB_FEED_THREAD_ID
+                        ? 'text-white/80'
+                        : isDarkChat
+                          ? 'text-[#8E8E93]'
+                          : 'text-[#86868B]'
+                    )}
+                  >
+                    {labFeedLastMsg?.text ? labFeedLastMsg.text.slice(0, 38) : 'General engineering channel'}
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {labFeedUnread > 0 && (
-                  <span className="min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black bg-rose-500 text-white inline-flex items-center justify-center">
-                    {labFeedUnread > 99 ? '99+' : labFeedUnread}
-                  </span>
-                )}
-                {activeThreadId === LAB_FEED_THREAD_ID && filterCounts.blockers > 0 && labFeedUnread === 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-500/90 text-white">
-                    {filterCounts.blockers} P0
-                  </span>
-                )}
-              </div>
+              {labFeedUnread > 0 && (
+                <span
+                  className={cn(
+                    'min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-semibold inline-flex items-center justify-center shrink-0',
+                    activeThreadId === LAB_FEED_THREAD_ID
+                      ? 'bg-white text-[#0071E3]'
+                      : 'bg-[#0071E3] text-white'
+                  )}
+                >
+                  {labFeedUnread > 99 ? '99+' : labFeedUnread}
+                </span>
+              )}
             </button>
-
-            {/* Quick Product Shortcuts */}
-            <div className="mt-2 px-1 flex flex-wrap gap-1">
-              {CHAT_PRODUCTS.map((p) => {
-                const isSelected = activeThreadId === LAB_FEED_THREAD_ID && feedFilter === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      if (activeThreadId !== LAB_FEED_THREAD_ID) switchThread(LAB_FEED_THREAD_ID);
-                      else setMobileView('chat');
-                      setFeedFilter(isSelected ? 'all' : (p.id as FeedFilter));
-                    }}
-                    className={cn(
-                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold transition-all cursor-pointer border',
-                      isSelected
-                        ? 'bg-[#2098D0]/25 text-[#5CC2F2] border-[#2098D0]/50'
-                        : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
-                    )}
-                  >
-                    <span className={cn('w-1.5 h-1.5 rounded-full', p.dotClass)} />
-                    {p.shortName}
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           {/* Direct Messages */}
           <div>
-            <div className="px-2.5 flex items-center justify-between mb-2">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            <div className="px-2.5 flex items-center justify-between mb-1.5">
+              <p
+                className={cn(
+                  'text-[11px] font-semibold tracking-tight',
+                  isDarkChat ? 'text-[#8E8E93]' : 'text-[#86868B]'
+                )}
+              >
                 Direct Messages
               </p>
-              <span className="text-[10px] text-slate-500 font-semibold">{dmMembers.length}</span>
             </div>
 
-            <div className="relative mb-2 px-1">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={memberSearch}
-                onChange={(e) => setMemberSearch(e.target.value)}
-                placeholder="Find engineer..."
-                className="w-full pl-8 pr-2.5 py-2 md:py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs md:text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2098D0] transition-colors"
-              />
-            </div>
-
-            <div className="space-y-1 md:space-y-0.5">
+            <div className="space-y-0.5">
               {filteredDmMembers.map((member) => {
                 const dmId = buildDmThreadId(myUid, member.uid);
                 const isActive = activeThreadId === dmId;
@@ -1716,68 +1743,71 @@ export default function TeamChat() {
                     type="button"
                     onClick={() => switchThread(dmId)}
                     className={cn(
-                      'w-full flex items-center gap-2.5 px-2.5 py-2.5 md:py-2 rounded-xl text-left transition-all cursor-pointer',
+                      'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer',
                       isActive
-                        ? 'bg-[#2098D0]/20 text-white border border-[#2098D0]/40'
-                        : dmUnread > 0
-                          ? 'bg-slate-800/60 text-white border border-slate-700/80'
-                          : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
+                        ? 'bg-[#0071E3] text-white'
+                        : isDarkChat
+                          ? 'text-[#F5F5F7] hover:bg-white/[0.06]'
+                          : 'text-[#1D1D1F] hover:bg-black/[0.04]'
                     )}
                   >
                     <div className="relative shrink-0">
-                      <UserAvatar user={member} sizeClass="w-9 h-9 md:w-8 md:h-8" textClass="text-[11px]" />
-                      <span
-                        className={cn(
-                          'w-2.5 h-2.5 rounded-full border-2 border-[#070D19] absolute -bottom-0.5 -right-0.5',
-                          online ? 'bg-emerald-400' : 'bg-slate-600'
-                        )}
-                      />
+                      <UserAvatar user={member} sizeClass="w-8 h-8" textClass="text-[11px]" />
+                      {online && (
+                        <span
+                          className={cn(
+                            'w-2.5 h-2.5 rounded-full bg-[#34C759] border-2 absolute -bottom-0.5 -right-0.5',
+                            isActive
+                              ? 'border-[#0071E3]'
+                              : isDarkChat
+                                ? 'border-[#161618]'
+                                : 'border-[#F5F5F7]'
+                          )}
+                        />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p className={cn('text-xs truncate', dmUnread > 0 ? 'font-extrabold text-white' : 'font-semibold')}>
-                            {member.name || member.email}
-                          </p>
-                          {member.workMode && (
-                            <span
-                              className={cn(
-                                'px-1.5 py-0.2 rounded text-[8px] font-extrabold uppercase shrink-0 border',
-                                member.workMode === 'In Lab'
-                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                                  : member.workMode === 'Testing'
-                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                                    : member.workMode === 'Deep Focus'
-                                      ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
-                                      : 'bg-sky-500/20 text-sky-300 border-sky-500/30'
-                              )}
-                            >
-                              {member.workMode === 'Testing' ? 'Testing' : member.workMode}
-                            </span>
-                          )}
-                        </div>
+                        <p className={cn('text-[13px] truncate', dmUnread > 0 ? 'font-semibold' : 'font-medium')}>
+                          {member.name || member.email}
+                        </p>
                         {dmLast?.createdAt && (
-                          <span className="text-[9px] text-slate-400 shrink-0">
+                          <span
+                            className={cn(
+                              'text-[10px] shrink-0',
+                              isActive
+                                ? 'text-white/80'
+                                : isDarkChat
+                                  ? 'text-[#8E8E93]'
+                                  : 'text-[#86868B]'
+                            )}
+                          >
                             {formatChatTime(dmLast.createdAt)}
                           </span>
                         )}
                       </div>
-                      <p className="text-[10px] text-slate-400 truncate flex items-center gap-1">
-                        {dmLast?.text ? (
-                          <span className="truncate">
-                            {dmLast.createdBy === myUid ? 'You: ' : ''}
-                            {dmLast.text}
-                          </span>
-                        ) : (
-                          <>
-                            <span className="capitalize">{member.role || 'Engineer'}</span>
-                            {online && <span className="text-emerald-400">• online</span>}
-                          </>
+                      <p
+                        className={cn(
+                          'text-[11px] truncate',
+                          isActive
+                            ? 'text-white/80'
+                            : isDarkChat
+                              ? 'text-[#8E8E93]'
+                              : 'text-[#86868B]'
                         )}
+                      >
+                        {dmLast?.text
+                          ? `${dmLast.createdBy === myUid ? 'You: ' : ''}${dmLast.text}`
+                          : `${member.role || 'Engineer'}${member.workMode ? ` · ${member.workMode}` : ''}`}
                       </p>
                     </div>
                     {dmUnread > 0 && (
-                      <span className="min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black bg-[#2098D0] text-white inline-flex items-center justify-center shrink-0">
+                      <span
+                        className={cn(
+                          'min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-semibold inline-flex items-center justify-center shrink-0',
+                          isActive ? 'bg-white text-[#0071E3]' : 'bg-[#0071E3] text-white'
+                        )}
+                      >
                         {dmUnread > 99 ? '99+' : dmUnread}
                       </span>
                     )}
@@ -1789,17 +1819,11 @@ export default function TeamChat() {
         </div>
       </aside>
 
-      {/* Center Conversation Workspace (hidden on mobile when viewing chats list) */}
+      {/* Center Conversation Workspace (Pure Apple Canvas — no dotted background) */}
       <div
-        style={{
-          backgroundImage: isDarkChat
-            ? 'radial-gradient(rgba(148,163,184,0.12) 1px, transparent 1px)'
-            : 'radial-gradient(rgba(100,116,139,0.14) 1px, transparent 1px)',
-          backgroundSize: '20px 20px',
-        }}
         className={cn(
           'flex-1 flex-col min-w-0 relative transition-colors duration-200',
-          isDarkChat ? 'bg-[#080F1E]' : 'bg-[#F4F7FB]',
+          isDarkChat ? 'bg-[#000000]' : 'bg-white',
           mobileView === 'chat' ? 'flex' : 'hidden md:flex'
         )}
         onDragOver={(e) => {
@@ -1835,30 +1859,30 @@ export default function TeamChat() {
           )}
         </AnimatePresence>
 
-        {/* Slim Glass Top Header */}
+        {/* Apple Frosted Glass Top Header */}
         <header
           className={cn(
-            'px-3 sm:px-4 py-2 backdrop-blur-md border-b flex items-center justify-between gap-2 shrink-0 transition-colors',
+            'px-4 h-14 backdrop-blur-xl border-b flex items-center justify-between gap-2 shrink-0 transition-colors',
             isDarkChat
-              ? 'bg-[#0B1324]/92 border-slate-800/90'
-              : 'bg-white/92 border-slate-200/80'
+              ? 'bg-[#161618]/85 border-white/[0.08]'
+              : 'bg-white/85 border-black/[0.06]'
           )}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileView('list')}
               className={cn(
-                'relative inline-flex items-center justify-center p-2 rounded-xl border md:hidden cursor-pointer active:scale-95',
+                'relative inline-flex items-center justify-center p-2 rounded-full md:hidden cursor-pointer transition-colors',
                 isDarkChat
-                  ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  ? 'text-[#F5F5F7] hover:bg-white/[0.08]'
+                  : 'text-[#1D1D1F] hover:bg-black/[0.05]'
               )}
               aria-label="Back to chats list"
             >
               <ArrowLeft className="w-4 h-4" />
               {otherUnreadCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0071E3] text-white text-[9px] font-semibold flex items-center justify-center">
                   {otherUnreadCount > 9 ? '9+' : otherUnreadCount}
                 </span>
               )}
@@ -1868,55 +1892,51 @@ export default function TeamChat() {
               <button
                 type="button"
                 onClick={() => dmPeer && setProfileModalMember(dmPeer)}
-                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer hover:opacity-90"
+                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer hover:opacity-85 transition-opacity"
               >
                 <div className="relative">
                   <UserAvatar user={dmPeer} sizeClass="w-8 h-8" textClass="text-[11px]" />
-                  <span
-                    className={cn(
-                      'w-2.5 h-2.5 rounded-full border-2 absolute -bottom-0.5 -right-0.5',
-                      isDarkChat ? 'border-[#0B1324]' : 'border-white',
-                      isUserRecentlyOnline(dmPeer?.lastSeen) ? 'bg-emerald-500' : 'bg-slate-400'
-                    )}
-                  />
+                  {isUserRecentlyOnline(dmPeer?.lastSeen) && (
+                    <span
+                      className={cn(
+                        'w-2.5 h-2.5 rounded-full bg-[#34C759] border-2 absolute -bottom-0.5 -right-0.5',
+                        isDarkChat ? 'border-[#161618]' : 'border-white'
+                      )}
+                    />
+                  )}
                 </div>
                 <div className="min-w-0">
-                  <h2 className={cn('text-sm font-extrabold truncate', isDarkChat ? 'text-white' : 'text-slate-900')}>
+                  <h2 className={cn('text-[14px] font-semibold tracking-tight truncate', isDarkChat ? 'text-white' : 'text-[#1D1D1F]')}>
                     {dmPeer?.name || dmPeer?.email || 'Direct Message'}
                   </h2>
-                  <p className={cn('text-[10.5px] capitalize truncate', isDarkChat ? 'text-slate-400' : 'text-slate-500')}>
-                    {isUserRecentlyOnline(dmPeer?.lastSeen) ? '● Online' : 'Offline'} • {dmPeer?.role || 'Team Member'}
+                  <p className={cn('text-[11px] capitalize truncate', isDarkChat ? 'text-[#8E8E93]' : 'text-[#86868B]')}>
+                    {isUserRecentlyOnline(dmPeer?.lastSeen) ? 'Active now' : 'Offline'} · {dmPeer?.role || 'Team Member'}
                   </p>
                 </div>
               </button>
             ) : (
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2098D0]/25 to-sky-500/15 border border-[#2098D0]/35 flex items-center justify-center text-[#38BDF8] shrink-0">
+                <div
+                  className={cn(
+                    'w-8 h-8 rounded-full flex items-center justify-center shrink-0',
+                    isDarkChat ? 'bg-white/[0.08] text-white' : 'bg-black/[0.05] text-[#1D1D1F]'
+                  )}
+                >
                   <Hash className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h2 className={cn('text-sm font-extrabold truncate', isDarkChat ? 'text-white' : 'text-slate-900')}>
-                      Lab Feed
-                    </h2>
-                    <span
-                      className={cn(
-                        'hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold',
-                        isDarkChat ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
-                      )}
-                    >
-                      {activeMembers.length} members
-                    </span>
-                  </div>
-                  <p className={cn('text-[10.5px] truncate', isDarkChat ? 'text-slate-400' : 'text-slate-500')}>
-                    @ mention • # products &amp; tasks • ``` code
+                  <h2 className={cn('text-[14px] font-semibold tracking-tight truncate', isDarkChat ? 'text-white' : 'text-[#1D1D1F]')}>
+                    Lab Feed
+                  </h2>
+                  <p className={cn('text-[11px] truncate', isDarkChat ? 'text-[#8E8E93]' : 'text-[#86868B]')}>
+                    {activeMembers.length} members
                   </p>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <AnimatePresence initial={false}>
               {showSearchBar ? (
                 <motion.div
@@ -1925,18 +1945,18 @@ export default function TeamChat() {
                   exit={{ width: 0, opacity: 0 }}
                   className="relative overflow-hidden"
                 >
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-[#86868B] absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     autoFocus
                     value={messageSearch}
                     onChange={(e) => setMessageSearch(e.target.value)}
-                    placeholder="Search..."
+                    placeholder="Search"
                     className={cn(
-                      'w-full pl-8 pr-7 py-1.5 rounded-xl border text-xs focus:outline-none',
+                      'w-full pl-8 pr-7 py-1.5 rounded-full text-xs focus:outline-none',
                       isDarkChat
-                        ? 'bg-slate-900 border-slate-700 text-slate-100 placeholder-slate-500 focus:border-[#2098D0]'
-                        : 'bg-slate-50 border-slate-200 text-slate-800 focus:bg-white focus:border-[#2098D0]'
+                        ? 'bg-white/[0.1] text-white placeholder-[#8E8E93]'
+                        : 'bg-black/[0.05] text-[#1D1D1F] placeholder-[#86868B]'
                     )}
                   />
                   <button
@@ -1945,7 +1965,7 @@ export default function TeamChat() {
                       setMessageSearch('');
                       setShowSearchBar(false);
                     }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#86868B] hover:text-[#1D1D1F] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1955,28 +1975,46 @@ export default function TeamChat() {
                   type="button"
                   onClick={() => setShowSearchBar(true)}
                   className={cn(
-                    'p-1.5 rounded-xl border transition-colors cursor-pointer',
+                    'p-2 rounded-full transition-colors cursor-pointer',
                     isDarkChat
-                      ? 'bg-slate-900/80 text-slate-300 border-slate-700 hover:bg-slate-800'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                      : 'text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
                   )}
-                  title="Search chat"
+                  title="Search messages"
                 >
                   <Search className="w-4 h-4" />
                 </button>
               )}
             </AnimatePresence>
 
+            {!isDm && (
+              <button
+                type="button"
+                onClick={() => setShowFiltersBar((v) => !v)}
+                className={cn(
+                  'px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer',
+                  showFiltersBar || feedFilter !== 'all'
+                    ? 'bg-[#0071E3] text-white'
+                    : isDarkChat
+                      ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                      : 'text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
+                )}
+                title="Filter messages"
+              >
+                Filter{feedFilter !== 'all' ? ' · 1' : ''}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={toggleChatTheme}
               className={cn(
-                'p-1.5 rounded-xl border transition-colors cursor-pointer',
+                'p-2 rounded-full transition-colors cursor-pointer',
                 isDarkChat
-                  ? 'bg-slate-900/80 text-amber-300 border-slate-700 hover:bg-slate-800'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                  : 'text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
               )}
-              title={isDarkChat ? 'Switch to Light Chat' : 'Switch to Dark Chat'}
+              title={isDarkChat ? 'Light Appearance' : 'Dark Appearance'}
             >
               {isDarkChat ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -1985,16 +2023,16 @@ export default function TeamChat() {
               type="button"
               onClick={toggleSound}
               className={cn(
-                'p-1.5 rounded-xl border transition-colors cursor-pointer',
+                'p-2 rounded-full transition-colors cursor-pointer',
                 isDarkChat
                   ? soundEnabled
-                    ? 'bg-slate-900/80 text-slate-300 border-slate-700 hover:bg-slate-800'
-                    : 'bg-slate-900/40 text-slate-500 border-slate-800'
+                    ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                    : 'text-[#48484A] hover:bg-white/[0.06]'
                   : soundEnabled
-                    ? 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                    : 'bg-slate-100 text-slate-400 border-slate-200'
+                    ? 'text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
+                    : 'text-[#AEAEB2] hover:bg-black/[0.04]'
               )}
-              title={soundEnabled ? 'Mute chat sound' : 'Unmute chat sound'}
+              title={soundEnabled ? 'Mute sound' : 'Unmute sound'}
             >
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
             </button>
@@ -2008,43 +2046,28 @@ export default function TeamChat() {
                 }
               }}
               className={cn(
-                'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer',
+                'p-2 rounded-full transition-colors cursor-pointer',
                 showContextDrawer
-                  ? 'bg-[#2098D0] text-white border-[#2098D0]'
+                  ? 'bg-[#0071E3] text-white'
                   : isDarkChat
-                    ? 'bg-slate-900/80 text-slate-200 border-slate-700 hover:bg-slate-800'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                    : 'text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
               )}
-              title="Toggle Pinned, Media & P0 Panel"
+              title="Conversation details"
             >
-              <Info className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Hub</span>
-              {(pinnedMessages.length > 0 || sharedFiles.length > 0) && (
-                <span
-                  className={cn(
-                    'px-1.5 py-0.2 rounded-full text-[10px]',
-                    showContextDrawer
-                      ? 'bg-white/20 text-white'
-                      : isDarkChat
-                        ? 'bg-sky-500/20 text-sky-300'
-                        : 'bg-sky-50 text-[#116b96]'
-                  )}
-                >
-                  {pinnedMessages.length + sharedFiles.length}
-                </span>
-              )}
+              <Info className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        {/* Floating Pinned Message Bar */}
+        {/* Quiet Pinned Message Bar */}
         {pinnedMessages.length > 0 && (
           <div
             className={cn(
-              'px-3 sm:px-4 py-1.5 border-b flex items-center justify-between gap-2 shrink-0 text-xs transition-colors',
+              'px-4 py-1.5 border-b flex items-center justify-between gap-2 shrink-0 text-xs transition-colors',
               isDarkChat
-                ? 'bg-amber-950/40 border-amber-500/25 text-amber-200'
-                : 'bg-amber-50/90 border-amber-200/80 text-amber-950'
+                ? 'bg-[#1C1C1E] border-white/[0.06] text-[#F5F5F7]'
+                : 'bg-[#F5F5F7]/80 border-black/[0.05] text-[#1D1D1F]'
             )}
           >
             <button
@@ -2056,13 +2079,13 @@ export default function TeamChat() {
                   setPinnedBannerIndex((i) => (i + 1) % pinnedMessages.length);
                 }
               }}
-              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:opacity-85"
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:opacity-80"
             >
-              <Pin className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              <span className="text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-300 shrink-0">
-                Pinned {pinnedMessages.length > 1 ? `${(pinnedBannerIndex % pinnedMessages.length) + 1}/${pinnedMessages.length}` : ''}
+              <Pin className="w-3.5 h-3.5 text-[#0071E3] shrink-0" />
+              <span className="text-[11px] font-semibold text-[#86868B] shrink-0">
+                Pinned{pinnedMessages.length > 1 ? ` ${(pinnedBannerIndex % pinnedMessages.length) + 1}/${pinnedMessages.length}` : ''}
               </span>
-              <span className="text-[11.5px] font-semibold truncate">
+              <span className="text-[12px] truncate">
                 {pinnedMessages[pinnedBannerIndex % pinnedMessages.length]?.text}
               </span>
             </button>
@@ -2072,31 +2095,31 @@ export default function TeamChat() {
                 setDrawerTab('pinned');
                 setShowContextDrawer(true);
               }}
-              className="text-[10px] font-bold underline shrink-0 cursor-pointer opacity-80 hover:opacity-100"
+              className="text-[11px] font-medium text-[#0071E3] shrink-0 cursor-pointer hover:underline"
             >
-              All ({pinnedMessages.length})
+              View all
             </button>
           </div>
         )}
 
-        {/* Interactive Filter Pills with Live Counts */}
-        {!isDm && (
+        {/* Collapsible Monochrome Filter Strip (only visible when Filter is toggled or active) */}
+        {!isDm && (showFiltersBar || feedFilter !== 'all') && (
           <div
             className={cn(
-              'px-3 sm:px-4 py-1.5 backdrop-blur-xs border-b flex items-center gap-1.5 overflow-x-auto shrink-0 transition-colors',
+              'px-4 py-2 border-b flex items-center gap-1.5 overflow-x-auto shrink-0 transition-colors',
               isDarkChat
-                ? 'bg-[#0B1324]/75 border-slate-800/80'
-                : 'bg-white/80 border-slate-200/70'
+                ? 'bg-[#161618] border-white/[0.06]'
+                : 'bg-[#FBFBFD] border-black/[0.05]'
             )}
           >
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'blockers', label: '🔴 P0' },
+                { id: 'blockers', label: 'Blockers' },
                 ...CHAT_PRODUCTS.map((p) => ({ id: p.id, label: p.shortName })),
-                { id: 'files', label: '📎 Files' },
-                { id: 'mentions', label: '@Me' },
-                { id: 'pinned', label: '📌 Pinned' },
+                { id: 'files', label: 'Files' },
+                { id: 'mentions', label: 'Mentions' },
+                { id: 'pinned', label: 'Pinned' },
               ] as Array<{ id: FeedFilter; label: string }>
             ).map((pill) => {
               const count = filterCounts[pill.id];
@@ -2107,34 +2130,19 @@ export default function TeamChat() {
                   type="button"
                   onClick={() => setFeedFilter(pill.id)}
                   className={cn(
-                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-all border cursor-pointer active:scale-95',
+                    'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer',
                     active
                       ? pill.id === 'blockers'
-                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                        : isDarkChat
-                          ? 'bg-[#2098D0] text-white border-[#2098D0]'
-                          : 'bg-[#070D19] text-white border-[#070D19] shadow-xs'
+                        ? 'bg-[#FF3B30] text-white'
+                        : 'bg-[#1D1D1F] text-white dark:bg-white dark:text-[#1D1D1F]'
                       : isDarkChat
-                        ? 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-white/[0.07] text-[#A1A1A6] hover:bg-white/[0.12] hover:text-white'
+                        : 'bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.08] hover:text-[#1D1D1F]'
                   )}
                 >
                   <span>{pill.label}</span>
                   {count > 0 && pill.id !== 'all' && (
-                    <span
-                      className={cn(
-                        'px-1.5 py-0.2 rounded-full text-[9px] font-extrabold tabular-nums',
-                        active
-                          ? 'bg-white/20 text-white'
-                          : pill.id === 'blockers'
-                            ? 'bg-rose-500/20 text-rose-500'
-                            : isDarkChat
-                              ? 'bg-slate-800 text-slate-300'
-                              : 'bg-slate-200/80 text-slate-700'
-                      )}
-                    >
-                      {count}
-                    </span>
+                    <span className="text-[10px] opacity-75 tabular-nums">{count}</span>
                   )}
                 </button>
               );
@@ -2248,19 +2256,15 @@ export default function TeamChat() {
                 return (
                   <React.Fragment key={msg.id}>
                     {showDateDivider && (
-                      <div className="flex items-center gap-3 py-2.5">
-                        <div className={cn('flex-1 h-px', isDarkChat ? 'bg-slate-800' : 'bg-slate-200/80')} />
+                      <div className="flex items-center justify-center py-4">
                         <span
                           className={cn(
-                            'px-3 py-0.5 rounded-full border text-[10px] font-extrabold shadow-2xs',
-                            isDarkChat
-                              ? 'bg-[#0F172A] border-slate-700 text-slate-400'
-                              : 'bg-white border-slate-200/90 text-slate-500'
+                            'text-[11px] font-medium tracking-tight',
+                            isDarkChat ? 'text-[#8E8E93]' : 'text-[#86868B]'
                           )}
                         >
                           {formatDayDivider(msg.createdAt)}
                         </span>
-                        <div className={cn('flex-1 h-px', isDarkChat ? 'bg-slate-800' : 'bg-slate-200/80')} />
                       </div>
                     )}
 
@@ -2297,40 +2301,43 @@ export default function TeamChat() {
                         </div>
                       )}
 
-                      {/* Chat Bubble */}
+                      {/* Apple-Style Chat Bubble */}
                       <div
                         onClick={() =>
                           setActiveActionMsgId((cur) => (cur === msg.id ? null : msg.id))
                         }
                         className={cn(
-                          'group relative max-w-[86%] sm:max-w-[74%] transition-all border',
+                          'group relative max-w-[84%] sm:max-w-[70%] transition-colors',
                           isMine
-                            ? 'rounded-2xl rounded-br-sm'
-                            : 'rounded-2xl rounded-bl-sm',
-                          isGrouped ? 'px-3 py-2' : 'px-3.5 py-2.5',
-                          isHighlighted && 'ring-2 ring-[#2098D0] shadow-md',
+                            ? 'rounded-[20px] rounded-br-[6px]'
+                            : 'rounded-[20px] rounded-bl-[6px]',
+                          isGrouped ? 'px-3.5 py-2' : 'px-4 py-2.5',
+                          isHighlighted && 'ring-2 ring-[#0071E3]',
                           p0
                             ? isDarkChat
-                              ? 'bg-rose-950/65 border-rose-500/60 border-l-4 border-l-rose-500 text-rose-50 shadow-sm'
-                              : 'bg-rose-50/95 border-rose-300 border-l-4 border-l-rose-600 shadow-xs'
+                              ? 'bg-[#2C1518] border border-[#FF453A]/40 text-rose-50'
+                              : 'bg-[#FFF2F2] border border-[#FF3B30]/30 text-[#1D1D1F]'
                             : msg.pinned
                               ? isDarkChat
-                                ? 'bg-amber-950/40 border-amber-500/40 shadow-xs'
-                                : 'bg-amber-50/85 border-amber-200/90 shadow-xs'
+                                ? 'bg-[#2A2315] border border-[#FF9F0A]/30 text-[#F5F5F7]'
+                                : 'bg-[#FFFBF0] border border-[#FF9500]/25 text-[#1D1D1F]'
                               : isMine
                                 ? isDarkChat
-                                  ? 'bg-[#12334D] border-[#1F537A] shadow-sm'
-                                  : 'bg-[#E7F4FC] border-[#BBE0F5] shadow-2xs'
+                                  ? 'bg-[#0A84FF]/22 text-white'
+                                  : 'bg-[#E8F3FF] text-[#1D1D1F]'
                                 : isDarkChat
-                                  ? 'bg-[#111A2E] border-slate-800 shadow-sm'
-                                  : 'bg-white border-slate-200/90 shadow-2xs'
+                                  ? 'bg-[#1C1C1E] text-[#F5F5F7]'
+                                  : 'bg-[#F2F2F7] text-[#1D1D1F]'
                         )}
                       >
-                      {/* Hover & Mobile-Tap Quick Action Bar */}
+                      {/* Hover & Mobile-Tap Frosted Glass Action Pill */}
                       <div
                         onClick={(e) => e.stopPropagation()}
                         className={cn(
-                          'transition-all absolute -top-4 flex items-center gap-0.5 bg-white border border-slate-200 rounded-xl shadow-lg px-1.5 py-0.5 z-20',
+                          'transition-all absolute -top-4 flex items-center gap-0.5 backdrop-blur-xl border rounded-full shadow-md px-1.5 py-0.5 z-20',
+                          isDarkChat
+                            ? 'bg-[#2C2C2E]/95 border-white/[0.12]'
+                            : 'bg-white/95 border-black/[0.08]',
                           isMine ? 'right-2' : 'left-2',
                           activeActionMsgId === msg.id
                             ? 'opacity-100 pointer-events-auto'
@@ -2884,11 +2891,11 @@ export default function TeamChat() {
           )}
         </AnimatePresence>
 
-        {/* Floating Pill Composer */}
+        {/* Apple Minimalist Floating Composer */}
         <div
           className={cn(
-            'px-2.5 sm:px-4 py-2.5 shrink-0 relative transition-colors',
-            isDarkChat ? 'bg-[#080F1E]/95' : 'bg-transparent'
+            'px-3 sm:px-5 py-3 shrink-0 relative border-t transition-colors',
+            isDarkChat ? 'bg-[#000000] border-white/[0.08]' : 'bg-white border-black/[0.06]'
           )}
         >
           {/* Floating @ / # Autocomplete Popover */}
@@ -3343,14 +3350,14 @@ export default function TeamChat() {
           ) : (
           <div
             className={cn(
-              'flex items-end gap-1.5 rounded-2xl border p-1.5 shadow-md transition-all',
+              'flex items-end gap-1.5 rounded-[24px] border px-2 py-1.5 transition-all',
               isP0Blocker
                 ? isDarkChat
-                  ? 'bg-rose-950/60 border-rose-500/60'
-                  : 'bg-rose-50/90 border-rose-300'
+                  ? 'bg-[#2C1518] border-[#FF453A]/50'
+                  : 'bg-[#FFF2F2] border-[#FF3B30]/40'
                 : isDarkChat
-                  ? 'bg-[#111A2E] border-slate-700/90 focus-within:border-[#2098D0]'
-                  : 'bg-white border-slate-200/95 focus-within:border-[#2098D0]'
+                  ? 'bg-[#1C1C1E] border-white/[0.1] focus-within:border-[#0A84FF]/70'
+                  : 'bg-[#F5F5F7] border-black/[0.06] focus-within:bg-white focus-within:border-[#0071E3]/45 focus-within:shadow-[0_0_0_3px_rgba(0,113,227,0.1)]'
             )}
           >
             <button
@@ -3361,17 +3368,17 @@ export default function TeamChat() {
                 setShowComposerEmoji(false);
               }}
               className={cn(
-                'h-10 w-10 rounded-xl flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95',
+                'h-9 w-9 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer',
                 showToolsPopover || isP0Blocker
-                  ? 'bg-[#2098D0] text-white shadow-xs'
+                  ? 'bg-[#0071E3] text-white'
                   : isDarkChat
-                    ? 'text-slate-300 hover:bg-slate-800'
-                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                    ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                    : 'text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F]'
               )}
-              aria-label="Toggle engineering tools"
-              title="Tools: P0 Blocker, Product, @Mention, #Task, Templates"
+              aria-label="Toggle tools"
+              title="More options: Blocker, Product, Task, Report, Templates"
             >
-              {showToolsPopover ? <X className="w-4 h-4" /> : <Zap className="w-4 h-4" />}
+              {showToolsPopover ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
             </button>
             <button
               type="button"
@@ -3380,12 +3387,12 @@ export default function TeamChat() {
                 setShowComposerEmoji((v) => !v);
               }}
               className={cn(
-                'hidden sm:flex h-10 w-9 rounded-xl items-center justify-center shrink-0 transition-colors cursor-pointer',
+                'hidden sm:flex h-9 w-9 rounded-full items-center justify-center shrink-0 transition-colors cursor-pointer',
                 isDarkChat
-                  ? 'text-slate-300 hover:bg-slate-800 hover:text-amber-300'
-                  : 'text-slate-500 hover:bg-slate-100 hover:text-amber-500'
+                  ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                  : 'text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F]'
               )}
-              title="Insert emoji"
+              title="Emoji"
             >
               <Smile className="w-4 h-4" />
             </button>
@@ -3394,12 +3401,12 @@ export default function TeamChat() {
               onClick={() => fileInputRef.current?.click()}
               disabled={uploadingCount > 0}
               className={cn(
-                'h-10 w-9 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40',
+                'h-9 w-9 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40',
                 isDarkChat
-                  ? 'text-slate-300 hover:bg-slate-800 hover:text-[#38BDF8]'
-                  : 'text-slate-500 hover:bg-slate-100 hover:text-[#2098D0]'
+                  ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                  : 'text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F]'
               )}
-              title="Attach file or image (Drive)"
+              title="Attach file"
             >
               <Paperclip className="w-4 h-4" />
             </button>
@@ -3442,28 +3449,28 @@ export default function TeamChat() {
               }}
               placeholder={
                 isDm
-                  ? `Message ${dmPeer?.name || 'teammate'}...`
-                  : 'Write a message... (@ mention, # product/task, ``` code)'
+                  ? `Message ${dmPeer?.name || 'teammate'}`
+                  : 'Message #Lab Feed'
               }
               className={cn(
-                'flex-1 min-h-[40px] max-h-32 px-2 py-2 text-sm resize-none focus:outline-none bg-transparent',
+                'flex-1 min-h-[36px] max-h-32 px-2 py-1.5 text-[14px] resize-none focus:outline-none bg-transparent',
                 isDarkChat
-                  ? 'text-slate-100 placeholder-slate-500'
-                  : 'text-slate-800 placeholder-slate-400'
+                  ? 'text-white placeholder-[#8E8E93]'
+                  : 'text-[#1D1D1F] placeholder-[#86868B]'
               )}
             />
             <motion.button
-              whileTap={{ scale: 0.9 }}
+              whileTap={{ scale: 0.92 }}
               type="button"
               onClick={startVoiceRecording}
               disabled={isSending || uploadingCount > 0}
               className={cn(
-                'h-10 w-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40',
+                'h-9 w-9 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40',
                 isDarkChat
-                  ? 'text-slate-300 hover:bg-rose-500/20 hover:text-rose-400'
-                  : 'text-slate-500 hover:bg-rose-50 hover:text-rose-600'
+                  ? 'text-[#A1A1A6] hover:bg-white/[0.08] hover:text-white'
+                  : 'text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F]'
               )}
-              title="Record Voice Note"
+              title="Voice note"
               aria-label="Record Voice Note"
             >
               <Mic className="w-4 h-4" />
@@ -3482,10 +3489,10 @@ export default function TeamChat() {
                   linkedReports.length === 0)
               }
               className={cn(
-                'h-10 px-3.5 rounded-xl font-bold text-xs text-white flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 shadow-xs',
+                'h-9 px-3.5 rounded-full font-semibold text-xs text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0',
                 isP0Blocker
-                  ? 'bg-rose-600 hover:bg-rose-700'
-                  : 'bg-[#2098D0] hover:bg-[#1982b4]'
+                  ? 'bg-[#FF3B30] hover:bg-[#E03127]'
+                  : 'bg-[#0071E3] hover:bg-[#0077ED]'
               )}
             >
               {isSending ? (
