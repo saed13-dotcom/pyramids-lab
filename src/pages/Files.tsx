@@ -9,6 +9,9 @@ import {
   addDoc,
   deleteDoc,
   doc,
+  writeBatch,
+  getDocs,
+  where,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
@@ -36,6 +39,7 @@ import {
   Pause,
   Play,
   Square,
+  AlertTriangle,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useUsers } from '../contexts/AppDataContext';
@@ -279,6 +283,12 @@ export default function Files() {
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: 'file'; file: any }
+    | { kind: 'folder'; name: string; fullPath: string; department: DepartmentKey; fileCount: number; docCount: number }
+    | null
+  >(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const {
     isDriveConnected: driveConnected,
@@ -390,7 +400,8 @@ export default function Files() {
   const ensureFirestoreFolderDocs = async (
     deptKey: DepartmentKey,
     fullRelativePath: string,
-    driveFolderId?: string
+    driveFolderId?: string,
+    seenFolderKeys?: Set<string>
   ) => {
     const deptDef = DEPT_BY_KEY[deptKey];
     const parts = normalizeFolderPath(fullRelativePath).split('/').filter(Boolean);
@@ -399,14 +410,18 @@ export default function Files() {
       const folderName = parts[idx];
       const parentPath = prefix;
       const fullPath = parentPath ? `${parentPath}/${folderName}` : folderName;
-      const alreadyExists = files.some(
-        (f) =>
-          f.isFolder === true &&
-          resolveFileDepartment(f) === deptKey &&
-          normalizeFolderPath(f.folderPath) === parentPath &&
-          String(f.name || '').toLowerCase() === folderName.toLowerCase()
-      );
+      const segmentKey = `${deptKey}::${fullPath.toLowerCase()}`;
+      const alreadyExists =
+        seenFolderKeys?.has(segmentKey) ||
+        files.some(
+          (f) =>
+            f.isFolder === true &&
+            resolveFileDepartment(f) === deptKey &&
+            normalizeFolderPath(f.folderPath) === parentPath &&
+            String(f.name || '').toLowerCase() === folderName.toLowerCase()
+        );
       if (!alreadyExists) {
+        seenFolderKeys?.add(segmentKey);
         await addDoc(collection(db, 'files'), {
           name: folderName,
           isFolder: true,
@@ -529,9 +544,8 @@ export default function Files() {
           break;
         }
 
-        if (combinedFolderPath && !createdFolderPaths.has(combinedFolderPath)) {
-          createdFolderPaths.add(combinedFolderPath);
-          await ensureFirestoreFolderDocs(targetDeptKey, combinedFolderPath, driveFolderId);
+        if (combinedFolderPath && !createdFolderPaths.has(`${targetDeptKey}::${combinedFolderPath.toLowerCase()}`)) {
+          await ensureFirestoreFolderDocs(targetDeptKey, combinedFolderPath, driveFolderId, createdFolderPaths);
         }
 
         const result = await uploadToDrive(
@@ -627,16 +641,127 @@ export default function Files() {
     await uploadItemsList(queue);
   };
 
-  const handleDeleteFile = async (file: any) => {
-    if (!isAdmin && file.uploadedBy !== (profile?.uid || user?.uid)) {
+  const getDocsInsideFolderFromList = (
+    sourceList: any[],
+    deptKey: DepartmentKey,
+    targetFullPath: string
+  ) => {
+    const normTarget = normalizeFolderPath(targetFullPath);
+    const parentOfTarget = normTarget.includes('/')
+      ? normTarget.slice(0, normTarget.lastIndexOf('/'))
+      : '';
+    const folderBaseName = normTarget.includes('/')
+      ? normTarget.slice(normTarget.lastIndexOf('/') + 1)
+      : normTarget;
+
+    return sourceList.filter((item) => {
+      if (resolveFileDepartment(item) !== deptKey) return false;
+      const itemFp = normalizeFolderPath(item.folderPath);
+      const itemFull = normalizeFolderPath(item.fullPath);
+      if (item.isFolder) {
+        if (itemFull === normTarget || itemFull.startsWith(`${normTarget}/`)) return true;
+        if (
+          itemFp === parentOfTarget &&
+          String(item.name || '').trim().toLowerCase() === folderBaseName.toLowerCase()
+        ) {
+          return true;
+        }
+        if (itemFp === normTarget || itemFp.startsWith(`${normTarget}/`)) return true;
+        return false;
+      }
+      return itemFp === normTarget || itemFp.startsWith(`${normTarget}/`);
+    });
+  };
+
+  const getDocsInsideFolder = (deptKey: DepartmentKey, targetFullPath: string) =>
+    getDocsInsideFolderFromList(files, deptKey, targetFullPath);
+
+  const requestDeleteFile = (file: any) => {
+    const myUid = profile?.uid || user?.uid;
+    if (!isAdmin && file.uploadedBy !== myUid) {
       toast.error('Only an admin or the uploader can delete this file.');
       return;
     }
+    setDeleteTarget({ kind: 'file', file });
+  };
+
+  const requestDeleteFolder = (sf: { name: string; fullPath: string; fileCount: number }) => {
+    const deptKey = activeUploadDepartment;
+    const matchingDocs = getDocsInsideFolder(deptKey, sf.fullPath);
+    const myUid = profile?.uid || user?.uid;
+    if (!isAdmin && matchingDocs.some((d) => d.uploadedBy !== myUid)) {
+      toast.error('Only an admin can delete a folder containing files uploaded by other engineers.');
+      return;
+    }
+    setDeleteTarget({
+      kind: 'folder',
+      name: sf.name,
+      fullPath: sf.fullPath,
+      department: deptKey,
+      fileCount: matchingDocs.filter((d) => !d.isFolder).length,
+      docCount: matchingDocs.length,
+    });
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await deleteDoc(doc(db, 'files', file.id));
-      toast.success('File removed from workspace');
+      if (deleteTarget.kind === 'file') {
+        await deleteDoc(doc(db, 'files', deleteTarget.file.id));
+        toast.success(`"${deleteTarget.file.name || 'File'}" deleted from workspace.`);
+      } else {
+        // Query all docs in this department so folders with >500 items delete completely
+        let allDeptDocs: any[] = files;
+        try {
+          const deptSnap = await getDocs(
+            query(collection(db, 'files'), where('department', '==', deleteTarget.department))
+          );
+          const merged = new Map<string, any>();
+          for (const f of files) merged.set(f.id, f);
+          for (const d of deptSnap.docs) merged.set(d.id, { id: d.id, ...d.data() });
+          allDeptDocs = Array.from(merged.values());
+        } catch (qErr) {
+          console.warn('Department query fallback to local cache:', qErr);
+        }
+
+        const docsToRemove = getDocsInsideFolderFromList(
+          allDeptDocs,
+          deleteTarget.department,
+          deleteTarget.fullPath
+        );
+        if (docsToRemove.length === 0) {
+          toast.error('No matching items found to delete.');
+        } else {
+          // Delete in Firestore batches of 400 to stay safely under the 500-op batch limit
+          for (let i = 0; i < docsToRemove.length; i += 400) {
+            const batch = writeBatch(db);
+            for (const item of docsToRemove.slice(i, i + 400)) {
+              batch.delete(doc(db, 'files', item.id));
+            }
+            await batch.commit();
+          }
+          // If user was viewing inside the deleted folder, step back to parent
+          const normCur = normalizeFolderPath(currentSubPath);
+          const normDel = normalizeFolderPath(deleteTarget.fullPath);
+          if (normCur === normDel || normCur.startsWith(`${normDel}/`)) {
+            const parent = normDel.includes('/') ? normDel.slice(0, normDel.lastIndexOf('/')) : '';
+            setCurrentSubPath(parent);
+          }
+          const removedFileCount = docsToRemove.filter((d) => !d.isFolder).length;
+          toast.success(
+            removedFileCount > 0
+              ? `Folder "${deleteTarget.name}" and ${removedFileCount} file(s) deleted.`
+              : `Folder "${deleteTarget.name}" deleted.`
+          );
+        }
+      }
+      setDeleteTarget(null);
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to delete file');
+      console.error('Delete error:', err);
+      toast.error(err?.message || 'Failed to delete item');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -1305,12 +1430,12 @@ export default function Files() {
                           </div>
                         </div>
                       </button>
-                      {sf.docId && (isAdmin || sf.uploadedBy === (profile?.uid || user?.uid)) && (
+                      {(isAdmin || !sf.uploadedBy || sf.uploadedBy === (profile?.uid || user?.uid)) && (
                         <button
                           type="button"
-                          onClick={() => handleDeleteFile({ id: sf.docId, uploadedBy: sf.uploadedBy })}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          title="Delete empty folder entry"
+                          onClick={() => requestDeleteFolder(sf)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 opacity-70 group-hover:opacity-100 transition-opacity cursor-pointer"
+                          title="Delete folder and all its contents"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1409,9 +1534,9 @@ export default function Files() {
                           {canDelete && (
                             <button
                               type="button"
-                              onClick={() => handleDeleteFile(file)}
+                              onClick={() => requestDeleteFile(file)}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="Remove file"
+                              title="Delete file"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1489,9 +1614,9 @@ export default function Files() {
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => handleDeleteFile(file)}
+                            onClick={() => requestDeleteFile(file)}
                             className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                            title="Remove file"
+                            title="Delete file"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1503,6 +1628,80 @@ export default function Files() {
               </ul>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Delete Confirmation Warning Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4"
+          onClick={() => !isDeleting && setDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {deleteTarget.kind === 'folder' ? 'Delete Folder & All Contents?' : 'Delete File?'}
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  {deleteTarget.kind === 'folder' ? (
+                    <>
+                      Are you sure you want to permanently remove folder{' '}
+                      <span className="font-bold text-slate-900 break-all">"{deleteTarget.name}"</span>
+                      {deleteTarget.fileCount > 0 ? (
+                        <>
+                          {' '}along with{' '}
+                          <span className="font-bold text-rose-600">
+                            {deleteTarget.fileCount} file{deleteTarget.fileCount === 1 ? '' : 's'}
+                          </span>{' '}
+                          inside it
+                        </>
+                      ) : null}
+                      ? This action cannot be undone.
+                    </>
+                  ) : (
+                    <>
+                      Are you sure you want to permanently remove{' '}
+                      <span className="font-bold text-slate-900 break-all">"{deleteTarget.file.name}"</span> from the
+                      workspace? This action cannot be undone.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={confirmDelete}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {isDeleting
+                    ? 'Deleting...'
+                    : deleteTarget.kind === 'folder'
+                      ? 'Delete Folder'
+                      : 'Delete File'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </motion.div>
