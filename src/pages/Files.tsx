@@ -470,8 +470,8 @@ export default function Files() {
         const { file, relativeFolder } = items[i];
         // Skip OS metadata junk files
         if (file.name === '.DS_Store' || file.name === 'Thumbs.db') continue;
-        if (file.size > 100 * 1024 * 1024) {
-          toast.error(`${file.name} exceeds 100MB limit`);
+        if (file.size > 50 * 1024 * 1024) {
+          toast.error(`${file.name} exceeds 50MB limit`);
           continue;
         }
 
