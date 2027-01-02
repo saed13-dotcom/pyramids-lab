@@ -81,6 +81,7 @@ import {
   notifyTelegramP0ChatBlocker,
   parseDmPeerId,
   resolveChatUser,
+  stripUndefinedDeep,
   uploadChatAttachmentToDrive,
   type ChatAttachment,
   type ChatFileAttachment,
@@ -1062,7 +1063,7 @@ export default function TeamChat() {
     try {
       setIsSending(true);
       clearMyTyping();
-      const docRef = await addDoc(collection(db, 'messages'), payload);
+      const docRef = await addDoc(collection(db, 'messages'), stripUndefinedDeep(payload));
       if (soundEnabled) playMessageSentSound();
 
       setDraftText('');
@@ -1286,7 +1287,7 @@ export default function TeamChat() {
           };
           if (replyTo?.id) payload.parentId = replyTo.id;
 
-          const docRef = await addDoc(collection(db, 'messages'), payload);
+          const docRef = await addDoc(collection(db, 'messages'), stripUndefinedDeep(payload));
           if (soundEnabled) playMessageSentSound();
           setReplyTo(null);
           setSelectedProducts([]);

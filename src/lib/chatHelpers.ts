@@ -246,6 +246,24 @@ async function ensureChatAttachmentsFolderId(): Promise<string | undefined> {
   return undefined;
 }
 
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export async function uploadChatAttachmentToDrive(
   file: File | Blob,
   explicitName?: string,
@@ -265,17 +283,20 @@ export async function uploadChatAttachmentToDrive(
   const proxyUrl = isDriveFile ? `/api/drive/files/${fileId}/content` : uploaded?.url || '';
   const webViewLink = uploaded?.webViewLink || uploaded?.url || proxyUrl;
 
-  return {
+  const attachment: ChatFileAttachment = {
     kind: 'file',
     id: fileId,
     name: filename,
     mimeType,
-    size: file.size,
+    size: Number(file.size || 0),
     url: proxyUrl || webViewLink,
-    previewUrl: mimeType.startsWith('image/') ? proxyUrl : undefined,
     webViewLink,
     source: uploaded?.source || (isDriveFile ? 'google-drive' : 'workspace-local'),
   };
+  if (mimeType.startsWith('image/') && proxyUrl) {
+    attachment.previewUrl = proxyUrl;
+  }
+  return attachment;
 }
 
 export async function dispatchMentionNotifications(params: {
