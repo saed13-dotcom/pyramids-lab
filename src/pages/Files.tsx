@@ -25,12 +25,16 @@ import {
   FileText,
   CheckSquare,
   HardDrive,
+  Wrench,
+  Cpu,
+  Palette,
+  FolderOpen,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useUsers } from '../contexts/AppDataContext';
 import { useDriveStatus } from '../hooks/useDriveStatus';
 import { useFileUpload } from '../hooks/useFileUpload';
-import { connectGoogleWorkspace } from '../lib/googleAuth';
+import { connectGoogleWorkspace, getDriveAuthHeadersAsync } from '../lib/googleAuth';
 import { uploadToDrive } from '../lib/drive';
 import { getUserName as resolveUserName, matchesUserRecord } from '../utils/userHelpers';
 import { getFileTypeConfig, formatFileSize } from '../lib/fileIcons';
@@ -42,6 +46,111 @@ const DriveExplorer = React.lazy(() => import('../components/DriveExplorer'));
 
 type SourceFilter = 'all' | 'Task' | 'Report' | 'App';
 type TypeCategory = 'all' | 'image' | 'doc' | 'tech';
+type DepartmentKey = 'hardware' | 'firmware' | 'cloud' | 'designer' | 'general';
+
+interface DepartmentFolderDef {
+  key: DepartmentKey;
+  label: string;
+  driveFolderName: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badgeClass: string;
+  iconBgClass: string;
+}
+
+const DEPARTMENT_FOLDERS: DepartmentFolderDef[] = [
+  {
+    key: 'hardware',
+    label: 'Hardware',
+    driveFolderName: 'SPX - Hardware',
+    description: 'Schematics, PCBs, BOMs, CAD & Datasheets',
+    icon: Wrench,
+    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    iconBgClass: 'bg-amber-500/15 text-amber-600',
+  },
+  {
+    key: 'firmware',
+    label: 'Firmware',
+    driveFolderName: 'SPX - Firmware',
+    description: 'ESP-IDF Builds, OTA Binaries & Serial Logs',
+    icon: Cpu,
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    iconBgClass: 'bg-emerald-500/15 text-emerald-600',
+  },
+  {
+    key: 'cloud',
+    label: 'Cloud & Mobile',
+    driveFolderName: 'SPX - Cloud & Mobile',
+    description: 'AWS Lambdas, EMQX, APKs & API Docs',
+    icon: Cloud,
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    iconBgClass: 'bg-indigo-500/15 text-indigo-600',
+  },
+  {
+    key: 'designer',
+    label: 'Design & Marketing',
+    driveFolderName: 'SPX - Design & Marketing',
+    description: 'Faceplates, Packaging, Visuals & Brand Assets',
+    icon: Palette,
+    badgeClass: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200',
+    iconBgClass: 'bg-fuchsia-500/15 text-fuchsia-600',
+  },
+  {
+    key: 'general',
+    label: 'Shared / General',
+    driveFolderName: 'SPX - Shared General',
+    description: 'Cross-Team Specs, Manuals & Operations',
+    icon: FolderOpen,
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    iconBgClass: 'bg-slate-200/80 text-slate-700',
+  },
+];
+
+const DEPT_BY_KEY: Record<DepartmentKey, DepartmentFolderDef> = DEPARTMENT_FOLDERS.reduce(
+  (acc, item) => {
+    acc[item.key] = item;
+    return acc;
+  },
+  {} as Record<DepartmentKey, DepartmentFolderDef>
+);
+
+const departmentDriveFolderCache: Record<string, string> = {};
+
+function normalizeRoleToDept(role?: string | null): DepartmentKey {
+  const r = String(role || '').trim().toLowerCase();
+  if (r === 'hardware' || r === 'firmware' || r === 'cloud' || r === 'designer') {
+    return r;
+  }
+  return 'general';
+}
+
+async function ensureDepartmentDriveFolderId(driveFolderName: string): Promise<string | undefined> {
+  if (departmentDriveFolderCache[driveFolderName]) {
+    return departmentDriveFolderCache[driveFolderName];
+  }
+  try {
+    const authHeaders = await getDriveAuthHeadersAsync();
+    const res = await fetch('/api/drive/ensure-folder', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ name: driveFolderName }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.id && !String(data.id).startsWith('local-')) {
+        departmentDriveFolderCache[driveFolderName] = data.id;
+        return data.id;
+      }
+    }
+  } catch (err) {
+    console.warn(`Could not ensure Drive folder "${driveFolderName}":`, err);
+  }
+  return undefined;
+}
 
 function getTypeCategory(name = '', mime = ''): Exclude<TypeCategory, 'all'> {
   const n = name.toLowerCase();
@@ -79,6 +188,51 @@ export default function Files() {
   } = useDriveStatus();
   const { isUploading: uploading, setIsUploading: setUploading } = useFileUpload();
   const { profile, isAdmin, user } = useAuth();
+
+  const myDepartment: DepartmentKey = useMemo(
+    () => normalizeRoleToDept(profile?.role),
+    [profile?.role]
+  );
+
+  // Admin can view 'all' or any department; Engineers default to their own specialty folder
+  const [selectedDepartment, setSelectedDepartment] = useState<'all' | DepartmentKey>(() =>
+    isAdmin ? 'all' : normalizeRoleToDept(profile?.role)
+  );
+
+  useEffect(() => {
+    if (!isAdmin) {
+      const allowed: Array<'all' | DepartmentKey> = [myDepartment, 'general'];
+      if (!allowed.includes(selectedDepartment)) {
+        setSelectedDepartment(myDepartment);
+      }
+    }
+  }, [isAdmin, myDepartment, selectedDepartment]);
+
+  const visibleDepartmentFolders = useMemo(() => {
+    if (isAdmin) return DEPARTMENT_FOLDERS;
+    const keys = myDepartment === 'general' ? ['general'] : [myDepartment, 'general'];
+    return DEPARTMENT_FOLDERS.filter((d) => keys.includes(d.key));
+  }, [isAdmin, myDepartment]);
+
+  const activeUploadDepartment: DepartmentKey = useMemo(() => {
+    if (selectedDepartment !== 'all') return selectedDepartment;
+    return isAdmin ? 'general' : myDepartment;
+  }, [selectedDepartment, isAdmin, myDepartment]);
+
+  const resolveFileDepartment = (file: any): DepartmentKey => {
+    const explicit = String(file?.department || '').trim().toLowerCase();
+    if (
+      explicit === 'hardware' ||
+      explicit === 'firmware' ||
+      explicit === 'cloud' ||
+      explicit === 'designer' ||
+      explicit === 'general'
+    ) {
+      return explicit as DepartmentKey;
+    }
+    const uploader = users.find((u: any) => matchesUserRecord(u, file?.uploadedBy));
+    return normalizeRoleToDept(uploader?.role);
+  };
 
   useEffect(() => {
     if (!isAdmin && activeTab === 'drive') {
@@ -124,11 +278,15 @@ export default function Files() {
 
   const uploadFilesList = async (selectedFiles: File[]) => {
     if (selectedFiles.length === 0) return;
+    const targetDeptKey = activeUploadDepartment;
+    const targetDeptDef = DEPT_BY_KEY[targetDeptKey];
     setUploading(true);
     setUploadProgress(5);
     let uploadedCount = 0;
 
     try {
+      const driveFolderId = await ensureDepartmentDriveFolderId(targetDeptDef.driveFolderName);
+
       for (let i = 0; i < selectedFiles.length; i++) {
         const file = selectedFiles[i];
         if (file.size > 50 * 1024 * 1024) {
@@ -136,7 +294,7 @@ export default function Files() {
           continue;
         }
 
-        const result = await uploadToDrive(file, (pct) => {
+        const result = await uploadToDrive(file, file.name, driveFolderId, (pct) => {
           const overall = Math.round(((i + pct / 100) / selectedFiles.length) * 100);
           setUploadProgress(Math.max(5, overall));
         });
@@ -150,12 +308,15 @@ export default function Files() {
           name: file.name,
           url: fileUrl,
           driveFileId: result.id || '',
+          driveFolderId: driveFolderId || '',
+          department: targetDeptKey,
+          departmentLabel: targetDeptDef.label,
           size: file.size,
           type: file.type || 'application/octet-stream',
           uploadedBy: user?.uid || profile?.uid || 'unknown',
           uploadedAt: new Date().toISOString(),
           sourceType: 'App',
-          sourceTitle: 'Direct Upload',
+          sourceTitle: `${targetDeptDef.label} Folder`,
           sourceId: `upload-${Date.now()}-${i}`,
           source: result.source || 'gdrive-central',
         });
@@ -165,8 +326,8 @@ export default function Files() {
       if (uploadedCount > 0) {
         toast.success(
           uploadedCount === 1
-            ? 'File uploaded to Drive Vault!'
-            : `${uploadedCount} files uploaded to Drive Vault!`
+            ? `File uploaded to ${targetDeptDef.label} folder!`
+            : `${uploadedCount} files uploaded to ${targetDeptDef.label} folder!`
         );
       }
     } catch (err: any) {
@@ -219,21 +380,49 @@ export default function Files() {
 
   const getUserName = (uid: string) => resolveUserName(users, uid, 'Team Member');
 
+  const departmentCounts = useMemo(() => {
+    const counts: Record<'all' | DepartmentKey, number> = {
+      all: 0,
+      hardware: 0,
+      firmware: 0,
+      cloud: 0,
+      designer: 0,
+      general: 0,
+    };
+    for (const f of files) {
+      const dept = resolveFileDepartment(f);
+      counts[dept] += 1;
+      if (isAdmin || dept === myDepartment || dept === 'general') {
+        counts.all += 1;
+      }
+    }
+    return counts;
+  }, [files, users, isAdmin, myDepartment]);
+
+  const roleScopedFiles = useMemo(() => {
+    if (isAdmin) {
+      if (selectedDepartment === 'all') return files;
+      return files.filter((f) => resolveFileDepartment(f) === selectedDepartment);
+    }
+    const targetDept = selectedDepartment === 'all' ? myDepartment : selectedDepartment;
+    return files.filter((f) => resolveFileDepartment(f) === targetDept);
+  }, [files, users, isAdmin, selectedDepartment, myDepartment]);
+
   const stats = useMemo(() => {
     let fromTasks = 0;
     let fromReports = 0;
     let direct = 0;
-    for (const f of files) {
+    for (const f of roleScopedFiles) {
       if (f.sourceType === 'Task') fromTasks++;
       else if (f.sourceType === 'Report') fromReports++;
       else direct++;
     }
-    return { total: files.length, fromTasks, fromReports, direct };
-  }, [files]);
+    return { total: roleScopedFiles.length, fromTasks, fromReports, direct };
+  }, [roleScopedFiles]);
 
   const filteredFiles = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return files.filter((file) => {
+    return roleScopedFiles.filter((file) => {
       if (sourceFilter !== 'all') {
         const src = file.sourceType || 'App';
         if (sourceFilter === 'App') {
@@ -246,7 +435,8 @@ export default function Files() {
         if (getTypeCategory(file.name, file.type) !== typeFilter) return false;
       }
       if (q) {
-        const haystack = [file.name, file.sourceTitle, getUserName(file.uploadedBy)]
+        const deptLabel = DEPT_BY_KEY[resolveFileDepartment(file)].label;
+        const haystack = [file.name, file.sourceTitle, deptLabel, getUserName(file.uploadedBy)]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -254,7 +444,7 @@ export default function Files() {
       }
       return true;
     });
-  }, [files, searchTerm, sourceFilter, typeFilter, users]);
+  }, [roleScopedFiles, searchTerm, sourceFilter, typeFilter, users]);
 
   if (loading) {
     return (
@@ -345,7 +535,11 @@ export default function Files() {
 
           <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-[#2098D0] hover:bg-[#1982B3] text-white rounded-xl font-extrabold text-xs shadow-xs transition-colors cursor-pointer whitespace-nowrap">
             <Upload className="w-3.5 h-3.5" />
-            <span>{uploading ? `Uploading ${uploadProgress ?? 0}%` : 'Upload Files'}</span>
+            <span>
+              {uploading
+                ? `Uploading ${uploadProgress ?? 0}%`
+                : `Upload to ${DEPT_BY_KEY[activeUploadDepartment].label}`}
+            </span>
             <input
               type="file"
               multiple
@@ -399,6 +593,94 @@ export default function Files() {
         </Suspense>
       ) : (
         <div className="space-y-4">
+          {/* Department Folders Bar (Role-Scoped for Engineers, Full View for Admin) */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  {isAdmin ? 'Department Folders (All Teams)' : 'Your Department Folder'}
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {isAdmin
+                    ? 'Select a department folder to browse or upload files directly into its Google Drive folder.'
+                    : `Files you upload here are automatically saved into the ${DEPT_BY_KEY[activeUploadDepartment].label} folder on Google Drive.`}
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-[#116b96] border border-sky-200/70">
+                <Folder className="w-3.5 h-3.5" />
+                <span>Upload Target: {DEPT_BY_KEY[activeUploadDepartment].label}</span>
+              </span>
+            </div>
+
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-6' : 'lg:grid-cols-2'} gap-2.5`}>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDepartment('all')}
+                  className={`text-left rounded-xl p-3 border transition-all cursor-pointer flex items-center gap-3 ${
+                    selectedDepartment === 'all'
+                      ? 'bg-[#070D19] text-white border-[#070D19] shadow-xs'
+                      : 'bg-slate-50/70 border-slate-200/80 hover:border-slate-300 text-slate-800'
+                  }`}
+                >
+                  <span
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                      selectedDepartment === 'all' ? 'bg-white/15 text-[#5CC2F2]' : 'bg-slate-200/80 text-slate-700'
+                    }`}
+                  >
+                    <Folder className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold truncate">All Departments</div>
+                    <div className={`text-[11px] font-semibold mt-0.5 ${selectedDepartment === 'all' ? 'text-slate-300' : 'text-slate-500'}`}>
+                      {departmentCounts.all} files
+                    </div>
+                  </div>
+                </button>
+              )}
+
+              {visibleDepartmentFolders.map((dept) => {
+                const Icon = dept.icon;
+                const active = selectedDepartment === dept.key;
+                return (
+                  <button
+                    key={dept.key}
+                    type="button"
+                    onClick={() => setSelectedDepartment(dept.key)}
+                    className={`text-left rounded-xl p-3 border transition-all cursor-pointer flex items-center gap-3 ${
+                      active
+                        ? 'bg-[#070D19] text-white border-[#070D19] shadow-xs'
+                        : 'bg-slate-50/70 border-slate-200/80 hover:border-slate-300 text-slate-800'
+                    }`}
+                  >
+                    <span
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        active ? 'bg-white/15 text-[#5CC2F2]' : dept.iconBgClass
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-extrabold truncate">{dept.label}</span>
+                        <span
+                          className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                            active ? 'bg-white/15 text-white' : 'bg-white text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {departmentCounts[dept.key]}
+                        </span>
+                      </div>
+                      <div className={`text-[10px] mt-0.5 truncate ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                        {dept.description}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* 4-Card Summary KPI Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {[
@@ -506,7 +788,7 @@ export default function Files() {
           {/* Drag & Drop Highlight Banner */}
           {isDragging && (
             <div className="p-8 rounded-2xl border-2 border-dashed border-[#2098D0] bg-sky-50/70 text-center text-sm font-extrabold text-[#116b96]">
-              Drop files anywhere to upload to SPX Drive Vault
+              Drop files anywhere to upload directly to the {DEPT_BY_KEY[activeUploadDepartment].label} folder
             </div>
           )}
 
@@ -648,6 +930,9 @@ export default function Files() {
                               {file.uploadedAt ? new Date(file.uploadedAt).toLocaleDateString() : ''}
                             </span>
                             <span>{formatFileSize(file.size)}</span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${DEPT_BY_KEY[resolveFileDepartment(file)].badgeClass}`}>
+                              {DEPT_BY_KEY[resolveFileDepartment(file)].label}
+                            </span>
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                               file.sourceType === 'Task'
                                 ? 'bg-sky-50 text-[#116b96]'
